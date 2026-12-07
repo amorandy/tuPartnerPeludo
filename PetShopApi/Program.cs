@@ -43,6 +43,8 @@ builder.Services.AddHttpClient<GoogleTokenValidator>(client =>
 });
 builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<VerificacionTelefonoService>();
+builder.Services.AddSingleton<VerificacionWhatsappEntranteService>();
+builder.Services.AddHttpClient("reenvio-webhook", client => client.Timeout = TimeSpan.FromSeconds(10));
 
 var app = builder.Build();
 

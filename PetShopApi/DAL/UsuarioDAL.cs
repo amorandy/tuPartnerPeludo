@@ -909,6 +909,18 @@ namespace PetShopApi.DAL
             }
         }
 
+        /// <summary>True si el teléfono ya está registrado en otra cuenta (Telefono es UNIQUE).</summary>
+        public bool TelefonoEnOtraCuenta(string telefono, int usuarioId)
+        {
+            using var db = _conexionFll.ObtenerConexion();
+            db.Open();
+            using var cmd = new MySqlCommand(
+                "SELECT COUNT(*) FROM Usuarios WHERE Telefono = @Telefono AND UsuarioID <> @UsuarioID", db);
+            cmd.Parameters.AddWithValue("@Telefono", telefono);
+            cmd.Parameters.AddWithValue("@UsuarioID", usuarioId);
+            return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+        }
+
         /// <summary>
         /// Guarda el teléfono una vez que el código OTP fue validado y lo marca como verificado.
         /// </summary>

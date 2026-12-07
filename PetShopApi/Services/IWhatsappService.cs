@@ -17,6 +17,11 @@ namespace PetShopApi.Services
         Task<CodigoValidacionResult> EnviarCodigoValidacion(string telefono, string codigo);
         Task<WhatsappResponse> EnviarMensajeAsync(string telefono, string mensaje);
         Task<bool> EnviarCodigoOtpAsync(string telefonoDestino, string codigo);
+        /// <summary>
+        /// Responde a quien acaba de escribir (wa_id tal cual lo entrega el webhook, sin normalizar).
+        /// Es texto libre: válido y gratuito dentro de las 24 h desde su mensaje.
+        /// </summary>
+        Task<bool> ResponderAsync(string waId, string mensaje);
     }
 
     public class WhatsappService : IWhatsappService
@@ -135,6 +140,30 @@ namespace PetShopApi.Services
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error enviando plantilla OTP de WhatsApp");
+                return false;
+            }
+        }
+
+        public async Task<bool> ResponderAsync(string waId, string mensaje)
+        {
+            if (!EstaConfigurado || string.IsNullOrWhiteSpace(waId)) return false;
+            var payload = new
+            {
+                messaging_product = "whatsapp",
+                recipient_type = "individual",
+                to = new string(waId.Where(char.IsDigit).ToArray()),
+                type = "text",
+                text = new { body = mensaje }
+            };
+            try
+            {
+                var (ok, body) = await EnviarAMetaAsync(payload);
+                if (!ok) _logger.LogWarning("Meta rechazó la respuesta de WhatsApp: {Respuesta}", body);
+                return ok;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error respondiendo por WhatsApp");
                 return false;
             }
         }

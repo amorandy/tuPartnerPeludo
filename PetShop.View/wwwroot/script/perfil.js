@@ -14,20 +14,6 @@ document.addEventListener('DOMContentLoaded', () => {
     if (formDireccion) {
         formDireccion.addEventListener('submit', guardarNuevaDireccion);
     }
-
-    const formVerificarWsp = document.getElementById('form-verificar-whatsapp');
-    if (formVerificarWsp) {
-        formVerificarWsp.addEventListener('submit', confirmarCodigoWhatsApp);
-    }
-
-
-    const inputTelefono = document.getElementById('perfil-telefono');
-    if (inputTelefono) {
-        inputTelefono.addEventListener('input', () => {
-            const actual = inputTelefono.value.replace(/\D/g, '');
-            actualizarEstadoTelefono(actual === telefonoGuardado && telefonoVerificado);
-        });
-    }
 });
 
 // Estado del teléfono guardado en la cuenta (para saber si el usuario lo cambió).
@@ -178,138 +164,143 @@ async function guardarCambiosPerfil(e) {
         btnGuardar.innerHTML = textoOriginal;
     }
 }
+// ==========================================
+// 4. VERIFICACIÓN DE TELÉFONO POR WHATSAPP (gratuita)
+// ==========================================
+// El cliente envía un código a nuestro WhatsApp; Meta avisa a la API (webhook)
+// con su número real y la API lo guarda como verificado. Aquí solo se muestra
+// el código, el enlace a WhatsApp y se consulta el estado cada pocos segundos.
+let sondeoVerificacion = null;
+let expiraVerificacion = 0;
+
 function abrirModalVerificarTelefono() {
-    iniciarVerificacionTelefono(false);
+    const modalEl = document.getElementById('modalVerificarTelefono');
+    if (!modalEl) return;
+    if (!modalEl.dataset.listo) {
+        modalEl.dataset.listo = '1';
+        modalEl.addEventListener('hidden.bs.modal', detenerSondeoVerificacion);
+        // Al volver de WhatsApp a esta pestaña se consulta de inmediato.
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden && sondeoVerificacion) consultarEstadoVerificacion();
+        });
+    }
+    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    iniciarVerificacionTelefono();
 }
 
-// ==========================================
-// 4. VERIFICACIÓN DE TELÉFONO POR WHATSAPP
-// ==========================================
-async function iniciarVerificacionTelefono(esReenvio = false) {
+function mostrarPasoVerificacion(paso) {
+    ['cargando', 'pendiente', 'exito', 'error'].forEach(p => {
+        const el = document.getElementById(`verif-paso-${p}`);
+        if (el) el.classList.toggle('d-none', p !== paso);
+    });
+}
+
+function formatearTelefono(t) {
+    const d = String(t || '').replace(/\D/g, '');
+    return d.length === 9 ? `+56 ${d[0]} ${d.slice(1, 5)} ${d.slice(5)}` : (d ? '+' + d : '');
+}
+
+async function iniciarVerificacionTelefono() {
     const { usuarioId, token } = obtenerDatosSesion();
     if (usuarioId === 0 || !token) return;
 
-    const telefonoInput = document.getElementById('perfil-telefono').value.trim();
-    let soloDigitos = telefonoInput.replace(/\D/g, '');
-    if (soloDigitos.length === 11 && soloDigitos.startsWith('56')) soloDigitos = soloDigitos.slice(2);
-
-    if (soloDigitos.length !== 9 || !soloDigitos.startsWith('9')) {
-        EnviarMensaje(0, "Ingresa un celular válido de 9 dígitos (ej: 9 1234 5678).");
-        return;
-    }
-
-    if (!esReenvio && soloDigitos === telefonoGuardado && telefonoVerificado) {
-        EnviarMensaje(1, "Este teléfono ya está verificado. Escribe un número nuevo si deseas cambiarlo.");
-        return;
-    }
-
-    const btn = esReenvio
-        ? document.getElementById('btn-reenviar-codigo')
-        : document.getElementById('btn-verificar-telefono');
-
-    const textoOriginal = btn ? btn.innerHTML : '';
-    if (btn) {
-        btn.disabled = true;
-        btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i> Enviando...';
-    }
+    detenerSondeoVerificacion();
+    mostrarPasoVerificacion('cargando');
 
     try {
-        const response = await fetch(`${CONFIG.API_BASE_URL}/Usuarios/enviar-codigo-whatsapp`, {
+        const response = await fetch(`${CONFIG.API_BASE_URL}/Usuarios/verificacion-whatsapp/iniciar/${usuarioId}`, {
             method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${token}`,
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                UsuarioID: usuarioId,
-                Telefono: soloDigitos
-            })
+            headers: headersAuth()
         });
-
         const data = await response.json().catch(() => ({}));
-        const codigo = data.codigo ?? data.Codigo;
-        const mensaje = data.mensaje ?? data.Mensaje;
-
-        if (response.ok && codigo === 1) {
-            EnviarMensaje(1, mensaje || "Código enviado a tu WhatsApp.");
-            document.getElementById('lbl-telefono-verificacion').innerText = `+56 ${soloDigitos}`;
-            setTimeout(() => document.getElementById('input-codigo-whatsapp')?.focus(), 400);
-            document.getElementById('input-codigo-whatsapp').value = '';
-
-            if (!esReenvio) {
-                const modalEl = document.getElementById('modalVerificarTelefono');
-                bootstrap.Modal.getOrCreateInstance(modalEl).show();
-            }
-        } else {
-            EnviarMensaje(0, mensaje || "No se pudo enviar el código por WhatsApp.");
+        if (!response.ok || data.codigo !== 1) {
+            mostrarErrorVerificacion(data.mensaje || 'No se pudo iniciar la verificación. Intenta nuevamente.');
+            return;
         }
+
+        document.getElementById('verif-codigo').innerText = data.codigoVerificacion;
+        document.getElementById('verif-enlace').href = data.enlace;
+        document.getElementById('verif-numero').innerText = formatearTelefono(data.numeroWhatsapp);
+        expiraVerificacion = Date.now() + data.expiraEnSegundos * 1000;
+        mostrarPasoVerificacion('pendiente');
+        actualizarCuentaRegresiva();
+
+        sondeoVerificacion = setInterval(() => {
+            actualizarCuentaRegresiva();
+            consultarEstadoVerificacion();
+        }, 3000);
     } catch (error) {
-        EnviarMensaje(-1, "Error al solicitar código: " + error);
-    } finally {
-        if (btn) {
-            btn.disabled = false;
-            btn.innerHTML = textoOriginal;
-        }
+        mostrarErrorVerificacion('Error de conexión con el servidor. Intenta nuevamente.');
     }
 }
 
-async function confirmarCodigoWhatsApp(e) {
-    e.preventDefault();
-    const { usuarioId, token } = obtenerDatosSesion();
-    if (usuarioId === 0 || !token) return;
-
-    const telefono = document.getElementById('perfil-telefono').value.replace(/\D/g, '');
-    const codigoIngresado = document.getElementById('input-codigo-whatsapp').value.trim();
-
-    if (!/^\d{6}$/.test(codigoIngresado)) {
-        EnviarMensaje(0, "El código debe tener 6 dígitos.");
-        return;
-    }
-
-    const btnConfirmar = document.getElementById('btn-confirmar-codigo');
-    const textoOriginal = btnConfirmar.innerHTML;
-    btnConfirmar.disabled = true;
-    btnConfirmar.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i> Validando...';
-
-    try {
-        const response = await fetch(`${CONFIG.API_BASE_URL}/Usuarios/verificar-codigo-whatsapp`, {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${token}`,
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                UsuarioID: usuarioId,
-                Telefono: telefono,
-                Codigo: codigoIngresado
-            })
+function actualizarCuentaRegresiva() {
+    const restante = Math.max(0, Math.round((expiraVerificacion - Date.now()) / 1000));
+    const el = document.getElementById('verif-expira');
+    if (el) el.innerText = `${Math.floor(restante / 60)}:${String(restante % 60).padStart(2, '0')}`;
+    if (restante === 0 && sondeoVerificacion) {
+        // Última consulta por si el mensaje llegó justo al final.
+        consultarEstadoVerificacion().then(() => {
+            if (sondeoVerificacion) mostrarErrorVerificacion('El código expiró. Genera uno nuevo.');
         });
+    }
+}
 
-        const data = await response.json().catch(() => ({}));
-        const codigo = data.codigo ?? data.Codigo;
-        const mensaje = data.mensaje ?? data.Mensaje;
+let consultandoVerificacion = false;
+async function consultarEstadoVerificacion() {
+    if (consultandoVerificacion) return;
+    const { usuarioId } = obtenerDatosSesion();
+    consultandoVerificacion = true;
+    try {
+        const response = await fetch(`${CONFIG.API_BASE_URL}/Usuarios/verificacion-whatsapp/estado/${usuarioId}`, {
+            headers: headersAuth()
+        });
+        if (!response.ok) return;
+        const data = await response.json();
 
-        if (response.ok && codigo === 1) {
-            EnviarMensaje(1, mensaje || "¡Teléfono verificado correctamente!");
-
-            const modalEl = document.getElementById('modalVerificarTelefono');
-            const modalInstance = bootstrap.Modal.getInstance(modalEl);
-            if (modalInstance) modalInstance.hide();
-
-            // El servidor devuelve el número que realmente quedó verificado.
-            const telefonoFinal = String(data.telefono || telefono).replace(/\D/g, '');
-            document.getElementById('perfil-telefono').value = telefonoFinal;
-            telefonoGuardado = telefonoFinal;
+        if (data.estado === 'verificado') {
+            detenerSondeoVerificacion();
+            telefonoGuardado = String(data.telefono || '').replace(/\D/g, '');
             telefonoVerificado = true;
+            document.getElementById('perfil-telefono').value = telefonoGuardado;
             actualizarEstadoTelefono(true);
-        } else {
-            EnviarMensaje(0, mensaje || "Código incorrecto. Intenta nuevamente.");
+            document.getElementById('verif-telefono-ok').innerText = formatearTelefono(telefonoGuardado);
+            mostrarPasoVerificacion('exito');
+            EnviarMensaje(1, 'Teléfono verificado por WhatsApp.');
+            setTimeout(() => {
+                const modalEl = document.getElementById('modalVerificarTelefono');
+                if (modalEl) bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+            }, 2500);
+        } else if (data.estado === 'error' || data.estado === 'expirado' || data.estado === 'sin-solicitud') {
+            mostrarErrorVerificacion(data.mensaje);
         }
     } catch (error) {
-        EnviarMensaje(-1, "Error al verificar el código: " + error);
+        // Error de red puntual: se reintenta en el próximo ciclo.
     } finally {
-        btnConfirmar.disabled = false;
-        btnConfirmar.innerHTML = textoOriginal;
+        consultandoVerificacion = false;
+    }
+}
+
+function mostrarErrorVerificacion(mensaje) {
+    detenerSondeoVerificacion();
+    document.getElementById('verif-error').innerText = mensaje;
+    mostrarPasoVerificacion('error');
+}
+
+function detenerSondeoVerificacion() {
+    if (sondeoVerificacion) clearInterval(sondeoVerificacion);
+    sondeoVerificacion = null;
+}
+
+async function copiarCodigoVerificacion(boton) {
+    const codigo = document.getElementById('verif-codigo').innerText;
+    try {
+        await navigator.clipboard.writeText(codigo);
+        const original = boton.innerHTML;
+        boton.innerHTML = '<i class="fas fa-check"></i>';
+        setTimeout(() => { boton.innerHTML = original; }, 1500);
+    } catch (e) {
+        EnviarMensaje(0, 'No se pudo copiar. Escribe el código a mano: ' + codigo);
     }
 }
 

@@ -622,6 +622,53 @@ public class UsuariosController : ControllerBase
             : StatusCode(500, new { codigo = -1, mensaje = salida.Mensaje });
     }
 
+    // ---------------------------------------------------------------------
+    // Verificación iniciada por el cliente (gratuita): el usuario envía el
+    // código por WhatsApp y el webhook (WhatsappWebhookController) lo valida.
+    // ---------------------------------------------------------------------
+
+    [HttpPost("verificacion-whatsapp/iniciar/{usuarioId:int}")]
+    public IActionResult IniciarVerificacionWhatsapp(
+        int usuarioId,
+        [FromServices] VerificacionWhatsappEntranteService verificacion,
+        [FromServices] Microsoft.Extensions.Options.IOptions<WhatsappSettings> opciones)
+    {
+        if (!this.PuedeAccederA(usuarioId)) return this.AccesoDenegado();
+
+        string numero = new string((opciones.Value.NumeroWhatsapp ?? string.Empty).Where(char.IsDigit).ToArray());
+        if (string.IsNullOrEmpty(numero))
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                new { codigo = 0, mensaje = "La verificación por WhatsApp no está disponible en este momento." });
+
+        var estado = verificacion.Iniciar(usuarioId);
+        string texto = $"Hola Tu Partner Peludo 🐾 Mi código de verificación es {estado.Codigo}";
+        return Ok(new
+        {
+            codigo = 1,
+            codigoVerificacion = estado.Codigo,
+            numeroWhatsapp = numero,
+            enlace = $"https://wa.me/{numero}?text={Uri.EscapeDataString(texto)}",
+            expiraEnSegundos = (int)Math.Max(0, (estado.ExpiraUtc - DateTime.UtcNow).TotalSeconds)
+        });
+    }
+
+    [HttpGet("verificacion-whatsapp/estado/{usuarioId:int}")]
+    public IActionResult EstadoVerificacionWhatsapp(int usuarioId, [FromServices] VerificacionWhatsappEntranteService verificacion)
+    {
+        if (!this.PuedeAccederA(usuarioId)) return this.AccesoDenegado();
+
+        var estado = verificacion.ObtenerEstado(usuarioId);
+        if (estado == null)
+            return Ok(new { codigo = 0, estado = "sin-solicitud", mensaje = "El código expiró. Genera uno nuevo." });
+        if (estado.Verificado)
+            return Ok(new { codigo = 1, estado = "verificado", telefono = estado.Telefono, mensaje = "Teléfono verificado." });
+        if (estado.Error != null)
+            return Ok(new { codigo = 0, estado = "error", mensaje = estado.Error });
+        if (DateTime.UtcNow > estado.ExpiraUtc)
+            return Ok(new { codigo = 0, estado = "expirado", mensaje = "El código expiró. Genera uno nuevo." });
+        return Ok(new { codigo = 0, estado = "pendiente", mensaje = "Esperando tu mensaje de WhatsApp..." });
+    }
+
     [HttpPost("enviar-codigo-whatsapp")]
     public async Task<IActionResult> EnviarCodigoWhatsApp(
         [FromBody] SolicitudCodigoRequest req,
