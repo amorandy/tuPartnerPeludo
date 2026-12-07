@@ -509,6 +509,40 @@ namespace PetShopApi.DAL
             }
             return salida;
         }
+        /// <summary>
+        /// Devuelve la foto guardada del usuario. Si no tiene y se entrega una foto de
+        /// respaldo (la de Google), la guarda primero: así no se pisa una foto que el
+        /// usuario haya subido desde su perfil.
+        /// </summary>
+        public string? ObtenerFotoUsuario(int usuarioId, string? fotoRespaldo = null)
+        {
+            try
+            {
+                using var db = _conexionFll.ObtenerConexion();
+                db.Open();
+
+                if (!string.IsNullOrWhiteSpace(fotoRespaldo)
+                    && fotoRespaldo.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                    && fotoRespaldo.Length <= 500)
+                {
+                    using var upd = new MySqlCommand(
+                        "UPDATE Usuarios SET FotoURL = @FotoURL WHERE UsuarioID = @UsuarioID AND (FotoURL IS NULL OR FotoURL = '')", db);
+                    upd.Parameters.AddWithValue("@FotoURL", fotoRespaldo);
+                    upd.Parameters.AddWithValue("@UsuarioID", usuarioId);
+                    upd.ExecuteNonQuery();
+                }
+
+                using var cmd = new MySqlCommand("SELECT FotoURL FROM Usuarios WHERE UsuarioID = @UsuarioID", db);
+                cmd.Parameters.AddWithValue("@UsuarioID", usuarioId);
+                var valor = cmd.ExecuteScalar();
+                return valor == null || valor == DBNull.Value ? null : Convert.ToString(valor);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("Error en ObtenerFotoUsuario: " + ex.Message);
+                return fotoRespaldo;
+            }
+        }
         public async Task<bool> GuardarCambios(Usuario usuario)
         {
             try

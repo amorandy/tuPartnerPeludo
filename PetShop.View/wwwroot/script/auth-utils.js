@@ -67,7 +67,8 @@ async function realizarLogin(email, password) {
                 id: data.id,
                 email: data.email,
                 nombre: data.user,
-                rol: data.rol
+                rol: data.rol,
+                fotoURL: data.fotoURL || null
             };
             localStorage.setItem('user_session', JSON.stringify(userSession));
             if (data.rol === 'admin') {

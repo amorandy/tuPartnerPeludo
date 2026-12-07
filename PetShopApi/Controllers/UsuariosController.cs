@@ -158,6 +158,9 @@ public class UsuariosController : ControllerBase
                 email = usuario?.Email,         // <-- Agregado para el frontend
                 id = usuario?.UsuarioID,        // <-- Agregado (Asegúrate de que la propiedad se llame así en tu modelo Usuario)
                 rol = usuario?.Rol,
+                fotoURL = salida.Codigo == 1 && usuario != null
+                    ? _usuarioDAL.ObtenerFotoUsuario(Convert.ToInt32(usuario.UsuarioID))
+                    : null,
                 token = tokenn
             });
         }
@@ -401,7 +404,11 @@ public class UsuariosController : ControllerBase
             {
                 var token = Guid.NewGuid().ToString();
 
-                await _usuarioDAL.GuardarSesion(Convert.ToInt32(usuario.UsuarioID), token);
+                int usuarioId = Convert.ToInt32(usuario.UsuarioID);
+                await _usuarioDAL.GuardarSesion(usuarioId, token);
+
+                // Si la cuenta no tiene foto propia, se guarda la de Google.
+                string? foto = _usuarioDAL.ObtenerFotoUsuario(usuarioId, google.Foto);
 
                 return Ok(new
                 {
@@ -411,6 +418,7 @@ public class UsuariosController : ControllerBase
                     email = usuario.Email,
                     id = usuario.UsuarioID,
                     rol = usuario.Rol,
+                    fotoURL = foto,
                     token = token
                 });
             }

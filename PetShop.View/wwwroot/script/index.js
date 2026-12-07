@@ -118,7 +118,8 @@ async function realizarLogin(email, password) {
                 id: data.id,
                 email: data.email,
                 nombre: data.user,
-                rol: data.rol
+                rol: data.rol,
+                fotoURL: data.fotoURL || null
             };
             localStorage.setItem('user_session', JSON.stringify(userSession));
             if (data.rol === 'admin') {
@@ -337,7 +338,7 @@ window.handleCredentialResponse = async function (response) {
                 id: data.id,           // ¡Aquí ya vendrá el 116!
                 email: data.email,
                 nombre: data.user,     // Nombre desde la BD
-                foto: userData.picture,
+                fotoURL: data.fotoURL || userData.picture || null,
                 tipo: "google",
                 rol: data.rol
             };
@@ -371,21 +372,8 @@ function mostrarSeccionPerfil() {
         const userImg = document.getElementById('user-img');
 
         if (userName) userName.textContent = user.nombre;
-        //if (userImg && user.foto) userImg.src = user.foto;
-        const imgPerfil = document.getElementById('icono-usuario'); // Usa el ID exacto de tu HTML
-
-        if (imgPerfil) {
-            if (user.foto) {
-                // Si el usuario tiene foto (Google), úsala directamente
-                imgPerfil.src = user.foto;
-                // Opcional: ajustar estilos para que se vea redonda y encaje bien
-                imgPerfil.style.objectFit = "cover";
-                imgPerfil.style.borderRadius = "50%";
-            } else {
-                // Si es un usuario normal sin foto, asigna un avatar por defecto
-                imgPerfil.src = "images/default-avatar.png";
-            }
-        }
+        // Foto de la cuenta, la de Google o la genérica (helpers de master.js).
+        asignarFotoUsuario(userImg, fotoDeSesion(user));
     }
 }
 
