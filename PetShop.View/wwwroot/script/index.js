@@ -319,7 +319,10 @@ window.handleCredentialResponse = async function (response) {
         const res = await fetch(`${CONFIG.API_BASE_URL}/Usuarios/google-login`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            // Se envía el token firmado por Google: la API lo verifica y obtiene de él
+            // el correo real (antes solo se enviaba el correo y cualquiera podía suplantarlo).
             body: JSON.stringify({
+                credential: response.credential,
                 email: userData.email,
                 nombre: userData.name,
                 foto: userData.picture

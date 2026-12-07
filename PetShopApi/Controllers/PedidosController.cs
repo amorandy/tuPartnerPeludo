@@ -18,7 +18,17 @@ namespace PetShopApi.Controllers
         public PedidosController(PedidosDAL pedidoDAL, EmailService emailService)
         {
             _pedidoDAL = pedidoDAL;
-            _emailService = emailService; // <-- 3. Inicializa la variable
+            _emailService = emailService;
+        }
+
+        // Deben coincidir con la validación de sp_ActualizarEstadoPedido.
+        private static readonly string[] EstadosPermitidos = { "Pendiente", "Procesando", "Enviado", "Entregado", "Cancelado" };
+
+        private bool PuedeModificarItemCarrito(int carritoId)
+        {
+            var usuario = this.UsuarioActual();
+            if (usuario?.UsuarioID == null) return false;
+            return this.EsAdmin() || _pedidoDAL.ItemCarritoPerteneceAUsuario(carritoId, usuario.UsuarioID.Value);
         }
 
         [HttpGet("carrito/{usuarioId}")]
@@ -82,6 +92,7 @@ namespace PetShopApi.Controllers
         [HttpDelete("eliminar/{detalleId}")]
         public IActionResult EliminarDelCarrito(int detalleId)
         {
+            if (!PuedeModificarItemCarrito(detalleId)) return this.AccesoDenegado();
             try
             {
                 var salida = _pedidoDAL.EliminarDelCarrito(detalleId);
@@ -105,6 +116,10 @@ namespace PetShopApi.Controllers
 
                 if (salida.Codigo == 1 && pedido != null)
                 {
+                    // Solo el dueño o un admin pueden ver el detalle (requiere la migración del SP;
+                    // sin ella UsuarioID llega en 0 y se mantiene el comportamiento anterior).
+                    if (pedido.UsuarioID > 0 && !this.PuedeAccederA(pedido.UsuarioID))
+                        return this.AccesoDenegado();
                     return Ok(new { salida, pedido });
                 }
 
@@ -163,9 +178,11 @@ namespace PetShopApi.Controllers
         [TypeFilter(typeof(ValidarSesionAttribute), Arguments = new object[] { "Admin" })]
         public IActionResult ActualizarEstado([FromBody] ActualizarEstadoRequest request)
         {
+            if (!EstadosPermitidos.Contains(request.Estado ?? string.Empty))
+                return BadRequest(new { codigo = 0, mensaje = "Estado no válido. Usa: " + string.Join(", ", EstadosPermitidos) + "." });
             try
             {
-                var salida = _pedidoDAL.ActualizarEstadoPedido(request.PedidoID, request.Estado);
+                var salida = _pedidoDAL.ActualizarEstadoPedido(request.PedidoID, request.Estado!);
 
                 if (salida.Codigo == 1)
                 {
@@ -190,6 +207,7 @@ namespace PetShopApi.Controllers
                 {
                     return BadRequest(new { codigo = 0, mensaje = "La cantidad debe ser mayor a 0." });
                 }
+                if (!PuedeModificarItemCarrito(request.DetalleID)) return this.AccesoDenegado();
 
                 var salida = _pedidoDAL.ActualizarCantidad(request.DetalleID, request.Cantidad);
 

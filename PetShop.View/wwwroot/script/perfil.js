@@ -478,7 +478,9 @@ async function eliminarDireccion(direccionId, boton) {
             EnviarMensaje(1, "Dirección eliminada.");
             await cargarDirecciones();
         } else {
-            EnviarMensaje(0, "No se pudo eliminar la dirección.");
+            // El servidor explica el motivo (p. ej. dirección usada en pedidos).
+            const data = await response.json().catch(() => ({}));
+            EnviarMensaje(0, data.mensaje || data.Mensaje || "No se pudo eliminar la dirección.");
             boton.disabled = false;
             boton.innerHTML = textoOriginal;
         }

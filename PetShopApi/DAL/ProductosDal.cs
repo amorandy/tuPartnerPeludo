@@ -20,7 +20,7 @@ namespace PetShopApi.DAL
                 using (var db = _conexionFll.ObtenerConexion())
                 {
                     db.Open();
-                    var cmd = new MySqlCommand("SELECT * FROM Productos", db);
+                    var cmd = new MySqlCommand("SELECT * FROM Productos WHERE IFNULL(Activo, 1) = 1 ORDER BY Nombre", db);
                     using (var reader = cmd.ExecuteReader())
                     {
                         while (reader.Read())
@@ -117,7 +117,9 @@ namespace PetShopApi.DAL
                 using (var db = _conexionFll.ObtenerConexion())
                 {
                     db.Open();
-                    string query = "DELETE FROM Productos WHERE Id = @Id";
+                    // Baja lógica: los productos están referenciados por Detalle_Pedidos (FK) y
+                    // borrarlos fallaría o dejaría pedidos históricos sin producto.
+                    string query = "UPDATE Productos SET Activo = 0 WHERE Id = @Id AND IFNULL(Activo, 1) = 1";
                     using (var cmd = new MySqlCommand(query, db))
                     {
                         cmd.Parameters.AddWithValue("@Id", id);
@@ -157,12 +159,13 @@ namespace PetShopApi.DAL
                             {
                                 producto = new ProductosMod
                                 {
+                                    // Lectura segura de nulos (GetString lanzaba excepción si Descripcion/UrlImagen eran NULL).
                                     Id = reader.GetInt32("Id"),
-                                    Nombre = reader.GetString("Nombre"),
-                                    Descripcion = reader.GetString("Descripcion"),
+                                    Nombre = reader["Nombre"] as string,
+                                    Descripcion = reader["Descripcion"] as string,
                                     Precio = reader.GetDecimal("Precio"),
-                                    Stock = reader.GetInt32("Stock"),
-                                    UrlImagen = reader.GetString("UrlImagen")
+                                    Stock = reader["Stock"] != DBNull.Value ? Convert.ToInt32(reader["Stock"]) : 0,
+                                    UrlImagen = reader["UrlImagen"] as string
                                 };
                                 salida = new SalidaMod { Codigo = 1, Mensaje = "Producto encontrado" };
                                 return (salida, producto);

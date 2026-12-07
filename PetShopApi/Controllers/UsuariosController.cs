@@ -382,15 +382,20 @@ public class UsuariosController : ControllerBase
 
     [HttpPost("google-login")]
     [AllowAnonymous]
-    public async Task<IActionResult> GoogleLogin([FromBody] GoogleLoginRequest request)
+    public async Task<IActionResult> GoogleLogin(
+        [FromBody] GoogleLoginRequest request,
+        [FromServices] GoogleTokenValidator googleValidator)
     {
         try
         {
-            if (request == null || string.IsNullOrEmpty(request.Email) || string.IsNullOrEmpty(request.Nombre))
+            // Nunca se confía en el email enviado por el navegador: se toma del token
+            // firmado por Google, verificado contra nuestro Client ID.
+            var google = await googleValidator.ValidarAsync(request?.Credential);
+            if (google == null)
             {
-                return BadRequest(new { codigo = 0, mensaje = "Datos inválidos" });
+                return Unauthorized(new { codigo = 0, mensaje = "No se pudo verificar tu cuenta de Google. Intenta nuevamente." });
             }
-            var (salida, usuario) = await _usuarioDAL.LoginConGoogle(request.Email, request.Nombre);
+            var (salida, usuario) = await _usuarioDAL.LoginConGoogle(google.Email, google.Nombre);
 
             if (salida.Codigo == 1 && usuario != null)
             {

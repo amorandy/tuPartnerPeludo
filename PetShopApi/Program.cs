@@ -37,6 +37,10 @@ builder.Services.AddHttpClient<IWhatsappService, WhatsappService>(client =>
 {
     client.Timeout = TimeSpan.FromSeconds(15);
 });
+builder.Services.AddHttpClient<GoogleTokenValidator>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(10);
+});
 builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<VerificacionTelefonoService>();
 

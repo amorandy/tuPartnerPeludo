@@ -127,6 +127,14 @@ namespace PetShopApi.DAL
                             string hash = reader["PasswordHash"]?.ToString() ?? string.Empty;
                             reader.Close();
 
+                            // Cuentas creadas con Google no tienen contraseña (BCrypt lanzaba excepción).
+                            if (!hash.StartsWith("$2"))
+                            {
+                                salida.Codigo = 0;
+                                salida.Mensaje = "Esta cuenta se creó con Google. Usa el botón \"Iniciar sesión con Google\".";
+                                return (null, salida, token);
+                            }
+
                             if (BCrypt.Net.BCrypt.Verify(password, hash))
                             {
                                 await GuardarSesion(usuario.UsuarioID!.Value, token, conexion);
@@ -142,18 +150,17 @@ namespace PetShopApi.DAL
                                 if (nuevosIntentos >= 3)
                                 {
                                     await EjecutarQuery("UPDATE Usuarios SET IntentosFallidos = @Intentos, FechaBloqueo = DATE_ADD(NOW(), INTERVAL 5 MINUTE) WHERE Email = @Email", email, conexion, nuevosIntentos);
-                                    salida.Mensaje = "Cuenta bloqueada por 5 minutos.";
+                                    msg = "Cuenta bloqueada por 5 minutos.";
                                 }
                                 else
                                 {
                                     await EjecutarQuery("UPDATE Usuarios SET IntentosFallidos = @Intentos WHERE Email = @Email", email, conexion, nuevosIntentos);
 
                                     if (nuevosIntentos == 2)
-                                        salida.Mensaje = "Contraseña incorrecta. Te queda 1 intento antes del bloqueo.";
-                                    else
-                                        salida.Mensaje = "Contraseña incorrecta.";
+                                        msg = "Contraseña incorrecta. Te queda 1 intento antes del bloqueo.";
                                 }
 
+                                // Antes se sobrescribía con "Contraseña incorrecta." y el usuario nunca veía el aviso de bloqueo.
                                 salida.Codigo = 0; salida.Mensaje = msg;
                                 return (null, salida, token);
                             }
@@ -487,7 +494,7 @@ namespace PetShopApi.DAL
             {
                 using var db = _conexionFll.ObtenerConexion();
                 db.Open();
-                using var cmd = new MySqlCommand("UPDATE usuarios SET FotoURL = @p_FotoURL WHERE UsuarioID = @p_UsuarioID", db);
+                using var cmd = new MySqlCommand("UPDATE Usuarios SET FotoURL = @p_FotoURL WHERE UsuarioID = @p_UsuarioID", db);
                 cmd.Parameters.AddWithValue("@p_FotoURL", fotoUrl);
                 cmd.Parameters.AddWithValue("@p_UsuarioID", usuarioId);
 
@@ -812,8 +819,7 @@ namespace PetShopApi.DAL
             }
             catch (Exception ex)
             {
-                salida.Codigo = -1;
-                salida.Mensaje = ex.Message;
+                salida = ErroresBD.ASalida(ex, string.Empty);
             }
             return salida;
         }
@@ -828,7 +834,7 @@ namespace PetShopApi.DAL
                 using var db = _conexionFll.ObtenerConexion();
                 db.Open();
                 using var cmd = new MySqlCommand(
-                    "SELECT COUNT(*) FROM direcciones WHERE DireccionID = @DireccionID AND UsuarioID = @UsuarioID", db);
+                    "SELECT COUNT(*) FROM Direcciones WHERE DireccionID = @DireccionID AND UsuarioID = @UsuarioID", db);
                 cmd.Parameters.AddWithValue("@DireccionID", direccionId);
                 cmd.Parameters.AddWithValue("@UsuarioID", usuarioId);
                 return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
@@ -851,7 +857,7 @@ namespace PetShopApi.DAL
                 using var db = _conexionFll.ObtenerConexion();
                 db.Open();
                 using var cmd = new MySqlCommand(
-                    "UPDATE usuarios SET Nombre = @Nombre, Apellido = @Apellido WHERE UsuarioID = @UsuarioID", db);
+                    "UPDATE Usuarios SET Nombre = @Nombre, Apellido = @Apellido WHERE UsuarioID = @UsuarioID", db);
                 cmd.Parameters.AddWithValue("@Nombre", nombre);
                 cmd.Parameters.AddWithValue("@Apellido", apellido);
                 cmd.Parameters.AddWithValue("@UsuarioID", usuarioId);
@@ -877,7 +883,7 @@ namespace PetShopApi.DAL
                 using var db = _conexionFll.ObtenerConexion();
                 db.Open();
                 using var cmd = new MySqlCommand(
-                    @"UPDATE usuarios
+                    @"UPDATE Usuarios
                          SET Telefono = @Telefono, EstaValidado = 1, CodigoWhatsApp = NULL
                        WHERE UsuarioID = @UsuarioID", db);
                 cmd.Parameters.AddWithValue("@Telefono", telefono);
