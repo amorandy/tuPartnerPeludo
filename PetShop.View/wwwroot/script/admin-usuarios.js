@@ -2,7 +2,7 @@ let listaUsuariosGlobal = [];
 
 async function alternarBloqueo(id, actualmenteBloqueado) {
     const accion = actualmenteBloqueado ? "desbloquear" : "bloquear";
-    const confirmacion = await Confirmar(`¿Estás seguro de que deseas ${accion} a este usuario?`);
+    const confirmacion = await Confirmar(`Â¿EstÃ¡s seguro de que deseas ${accion} a este usuario?`);
 
     if (confirmacion) {
         try {
@@ -20,7 +20,7 @@ async function alternarBloqueo(id, actualmenteBloqueado) {
                 EnviarMensaje(0, `Error al ${accion} al usuario`);
             }
         } catch (error) {
-            EnviarMensaje(0, "Error de conexión con el servidor");
+            EnviarMensaje(0, "Error de conexiÃ³n con el servidor");
         }
     }
 }
@@ -57,7 +57,7 @@ async function cambiarRol(id) {
             }
             ProcesarRespuesta(data.salida);
         } catch (error) {
-            EnviarMensaje(-1,"Error de comunicación con el servidor");
+            EnviarMensaje(-1,"Error de comunicaciÃ³n con el servidor");
         }
     }
 }

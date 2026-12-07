@@ -85,7 +85,27 @@ namespace PetShopApi.DAL
             }
             catch (Exception ex)
             {
-                return new SalidaMod { Codigo = -1, Mensaje = "Error BD: " + ex.Message };
+                return ErroresBD.ASalida(ex);
+            }
+        }
+
+        /// <summary>True si la fila del carrito pertenece al usuario (evita modificar carritos ajenos).</summary>
+        public bool ItemCarritoPerteneceAUsuario(int carritoId, int usuarioId)
+        {
+            try
+            {
+                using var db = _conexionFll.ObtenerConexion();
+                db.Open();
+                using var cmd = new MySqlCommand(
+                    "SELECT COUNT(*) FROM Carrito WHERE Id = @Id AND UsuarioId = @UsuarioId", db);
+                cmd.Parameters.AddWithValue("@Id", carritoId);
+                cmd.Parameters.AddWithValue("@UsuarioId", usuarioId);
+                return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("Error verificando propietario del carrito: " + ex.Message);
+                return false;
             }
         }
         public SalidaMod EliminarDelCarrito(int detalleId)
@@ -216,9 +236,12 @@ namespace PetShopApi.DAL
                             {
                                 if (pedido == null)
                                 {
+                                    bool traeUsuario = Enumerable.Range(0, reader.FieldCount)
+                                        .Any(i => reader.GetName(i).Equals("UsuarioID", StringComparison.OrdinalIgnoreCase));
                                     pedido = new PedidosMod
                                     {
                                         PedidoID = Convert.ToInt32(reader["PedidoID"]),
+                                        UsuarioID = traeUsuario && reader["UsuarioID"] != DBNull.Value ? Convert.ToInt32(reader["UsuarioID"]) : 0,
                                         Total = Convert.ToDecimal(reader["Total"]),
                                         Estado = reader["Estado"] != DBNull.Value ? reader["Estado"].ToString() ?? string.Empty : string.Empty,
                                         Fecha = Convert.ToDateTime(reader["Fecha"]),
@@ -270,24 +293,17 @@ namespace PetShopApi.DAL
                         cmd.Parameters.AddWithValue("p_PedidoID", pedidoId);
                         cmd.Parameters.AddWithValue("p_Estado", estado);
 
-                        int filas = cmd.ExecuteNonQuery();
-                        if (filas > 0)
-                        {
-                            salida.Codigo = 1;
-                            salida.Mensaje = "Estado actualizado correctamente.";
-                        }
-                        else
-                        {
-                            salida.Codigo = 0;
-                            salida.Mensaje = "No se encontró el pedido o no se aplicaron cambios.";
-                        }
+                        // El SP valida estado/existencia y lanza SIGNAL si algo no corresponde;
+                        // como usa transacción, el conteo de filas no es fiable para detectar éxito.
+                        cmd.ExecuteNonQuery();
+                        salida.Codigo = 1;
+                        salida.Mensaje = "Estado actualizado correctamente.";
                     }
                 }
             }
             catch (Exception ex)
             {
-                salida.Codigo = -1;
-                salida.Mensaje = ex.Message;
+                salida = ErroresBD.ASalida(ex, string.Empty);
             }
             return salida;
         }
@@ -321,8 +337,7 @@ namespace PetShopApi.DAL
             }
             catch (Exception ex)
             {
-                salida.Codigo = -1;
-                salida.Mensaje = ex.Message;
+                salida = ErroresBD.ASalida(ex, string.Empty);
             }
             return salida;
         }

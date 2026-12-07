@@ -10,9 +10,11 @@ namespace PetShopApi.Models
     public class PedidosMod
     {
         public int PedidoID { get; set; }
+        /// <summary>Dueño del pedido (0 si el SP aún no devuelve la columna).</summary>
+        public int UsuarioID { get; set; }
         public decimal Total { get; set; }
 
-        // Nuevos campos para el panel de administraci�n
+        // Nuevos campos para el panel de administración
         public string Estado { get; set; } = string.Empty;
         public DateTime Fecha { get; set; }
         public string ClienteNombre { get; set; } = string.Empty;

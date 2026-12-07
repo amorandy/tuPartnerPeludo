@@ -8,7 +8,8 @@ namespace PetShopApi.Controllers
 {
     [ApiController]
     [Route("api/[controller]")]
-    [AllowAnonymous]
+    // Todas las operaciones de carrito/pedidos requieren sesión (ValidarSesionAttribute global).
+    // Antes [AllowAnonymous] permitía ver carritos/pedidos ajenos y cambiar estados sin login.
     public class PedidosController : ControllerBase
     {
         private readonly PedidosDAL _pedidoDAL;
@@ -17,12 +18,23 @@ namespace PetShopApi.Controllers
         public PedidosController(PedidosDAL pedidoDAL, EmailService emailService)
         {
             _pedidoDAL = pedidoDAL;
-            _emailService = emailService; // <-- 3. Inicializa la variable
+            _emailService = emailService;
+        }
+
+        // Deben coincidir con la validación de sp_ActualizarEstadoPedido.
+        private static readonly string[] EstadosPermitidos = { "Pendiente", "Procesando", "Enviado", "Entregado", "Cancelado" };
+
+        private bool PuedeModificarItemCarrito(int carritoId)
+        {
+            var usuario = this.UsuarioActual();
+            if (usuario?.UsuarioID == null) return false;
+            return this.EsAdmin() || _pedidoDAL.ItemCarritoPerteneceAUsuario(carritoId, usuario.UsuarioID.Value);
         }
 
         [HttpGet("carrito/{usuarioId}")]
         public IActionResult ObtenerCarrito(int usuarioId)
         {
+            if (!this.PuedeAccederA(usuarioId)) return this.AccesoDenegado();
             try
             {
                 const decimal IMPUESTO_TASA = 0.19m;
@@ -60,6 +72,9 @@ namespace PetShopApi.Controllers
         [HttpPost("agregar")]
         public IActionResult AgregarAlCarrito([FromBody] AgregarCarritoRequest request)
         {
+            if (!this.PuedeAccederA(request.UsuarioID)) return this.AccesoDenegado();
+            if (request.Cantidad < 1)
+                return BadRequest(new { codigo = 0, mensaje = "La cantidad debe ser mayor a 0." });
             try
             {
                 var salida = _pedidoDAL.AgregarAlCarrito(request);
@@ -77,6 +92,7 @@ namespace PetShopApi.Controllers
         [HttpDelete("eliminar/{detalleId}")]
         public IActionResult EliminarDelCarrito(int detalleId)
         {
+            if (!PuedeModificarItemCarrito(detalleId)) return this.AccesoDenegado();
             try
             {
                 var salida = _pedidoDAL.EliminarDelCarrito(detalleId);
@@ -100,6 +116,10 @@ namespace PetShopApi.Controllers
 
                 if (salida.Codigo == 1 && pedido != null)
                 {
+                    // Solo el dueño o un admin pueden ver el detalle (requiere la migración del SP;
+                    // sin ella UsuarioID llega en 0 y se mantiene el comportamiento anterior).
+                    if (pedido.UsuarioID > 0 && !this.PuedeAccederA(pedido.UsuarioID))
+                        return this.AccesoDenegado();
                     return Ok(new { salida, pedido });
                 }
 
@@ -111,6 +131,7 @@ namespace PetShopApi.Controllers
             }
         }
         [HttpGet("todos")]
+        [TypeFilter(typeof(ValidarSesionAttribute), Arguments = new object[] { "Admin" })]
         public IActionResult ObtenerTodos()
         {
             try
@@ -134,6 +155,7 @@ namespace PetShopApi.Controllers
         [HttpGet("usuario/{usuarioId}")]
         public IActionResult ObtenerPorUsuario(int usuarioId)
         {
+            if (!this.PuedeAccederA(usuarioId)) return this.AccesoDenegado();
             try
             {
                 var (salida, pedidos) = _pedidoDAL.ObtenerPedidosPorUsuario(usuarioId);
@@ -153,12 +175,14 @@ namespace PetShopApi.Controllers
             }
         }
         [HttpPut("actualizar-estado")]
-        // Opcional: [TypeFilter(typeof(ValidarSesionAttribute), Arguments = new object[] { "Admin" })]
+        [TypeFilter(typeof(ValidarSesionAttribute), Arguments = new object[] { "Admin" })]
         public IActionResult ActualizarEstado([FromBody] ActualizarEstadoRequest request)
         {
+            if (!EstadosPermitidos.Contains(request.Estado ?? string.Empty))
+                return BadRequest(new { codigo = 0, mensaje = "Estado no válido. Usa: " + string.Join(", ", EstadosPermitidos) + "." });
             try
             {
-                var salida = _pedidoDAL.ActualizarEstadoPedido(request.PedidoID, request.Estado);
+                var salida = _pedidoDAL.ActualizarEstadoPedido(request.PedidoID, request.Estado!);
 
                 if (salida.Codigo == 1)
                 {
@@ -183,6 +207,7 @@ namespace PetShopApi.Controllers
                 {
                     return BadRequest(new { codigo = 0, mensaje = "La cantidad debe ser mayor a 0." });
                 }
+                if (!PuedeModificarItemCarrito(request.DetalleID)) return this.AccesoDenegado();
 
                 var salida = _pedidoDAL.ActualizarCantidad(request.DetalleID, request.Cantidad);
 
@@ -199,9 +224,10 @@ namespace PetShopApi.Controllers
         [HttpPost("procesar-checkout")]
         public async Task<IActionResult> ProcesarCheckout([FromBody] CheckoutRequest request)
         {
+            if (!this.PuedeAccederA(request.UsuarioID)) return this.AccesoDenegado();
             if (string.IsNullOrWhiteSpace(request.MetodoPago))
             {
-                return BadRequest(new SalidaMod { Codigo = 0, Mensaje = "El m�todo de pago es obligatorio." });
+                return BadRequest(new SalidaMod { Codigo = 0, Mensaje = "El método de pago es obligatorio." });
             }
 
             var salida = _pedidoDAL.ProcesarCheckout(request.UsuarioID, request.DireccionID, request.MetodoPago);
@@ -223,9 +249,9 @@ namespace PetShopApi.Controllers
                         // Silenciamos el error del correo para no detener la compra
                     }
 
-                    // Devolvemos el modelo est�ndar SalidaMod
+                    // Devolvemos el modelo estándar SalidaMod
                     salida.Data = pedidoCompleto;
-                    salida.Mensaje = "Pedido generado con �xito";
+                    salida.Mensaje = "Pedido generado con éxito";
                     return Ok(salida);
                 }
             }

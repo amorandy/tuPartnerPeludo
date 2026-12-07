@@ -127,6 +127,14 @@ namespace PetShopApi.DAL
                             string hash = reader["PasswordHash"]?.ToString() ?? string.Empty;
                             reader.Close();
 
+                            // Cuentas creadas con Google no tienen contraseña (BCrypt lanzaba excepción).
+                            if (!hash.StartsWith("$2"))
+                            {
+                                salida.Codigo = 0;
+                                salida.Mensaje = "Esta cuenta se creó con Google. Usa el botón \"Iniciar sesión con Google\".";
+                                return (null, salida, token);
+                            }
+
                             if (BCrypt.Net.BCrypt.Verify(password, hash))
                             {
                                 await GuardarSesion(usuario.UsuarioID!.Value, token, conexion);
@@ -142,18 +150,17 @@ namespace PetShopApi.DAL
                                 if (nuevosIntentos >= 3)
                                 {
                                     await EjecutarQuery("UPDATE Usuarios SET IntentosFallidos = @Intentos, FechaBloqueo = DATE_ADD(NOW(), INTERVAL 5 MINUTE) WHERE Email = @Email", email, conexion, nuevosIntentos);
-                                    salida.Mensaje = "Cuenta bloqueada por 5 minutos.";
+                                    msg = "Cuenta bloqueada por 5 minutos.";
                                 }
                                 else
                                 {
                                     await EjecutarQuery("UPDATE Usuarios SET IntentosFallidos = @Intentos WHERE Email = @Email", email, conexion, nuevosIntentos);
 
                                     if (nuevosIntentos == 2)
-                                        salida.Mensaje = "Contraseña incorrecta. Te queda 1 intento antes del bloqueo.";
-                                    else
-                                        salida.Mensaje = "Contraseña incorrecta.";
+                                        msg = "Contraseña incorrecta. Te queda 1 intento antes del bloqueo.";
                                 }
 
+                                // Antes se sobrescribía con "Contraseña incorrecta." y el usuario nunca veía el aviso de bloqueo.
                                 salida.Codigo = 0; salida.Mensaje = msg;
                                 return (null, salida, token);
                             }
@@ -459,7 +466,14 @@ namespace PetShopApi.DAL
                                     Telefono = reader["Telefono"].ToString(),
                                     FechaBloqueo = (reader["fechaBloqueo"] == DBNull.Value)
                                        ? (DateTime?)null
-                                       : Convert.ToDateTime(reader["fechaBloqueo"])
+                                       : Convert.ToDateTime(reader["fechaBloqueo"]),
+                                    // Columnas opcionales: si el procedimiento almacenado aún no las
+                                    // devuelve, no se rompe la carga del usuario (bloqueo, roles, perfil).
+                                    FotoURL = LeerTextoOpcional(reader, "FotoURL"),
+                                    ProveedorLogin = LeerTextoOpcional(reader, "ProveedorLogin") ?? "Manual",
+                                    EstaValidado = TieneColumna(reader, "EstaValidado") && reader["EstaValidado"] != DBNull.Value
+                                        ? Convert.ToBoolean(reader["EstaValidado"])
+                                        : null
                                 };
                                 return (salida, usuario);
                             }
@@ -472,6 +486,28 @@ namespace PetShopApi.DAL
             {
                 return (new SalidaMod { Codigo = -1, Mensaje = ex.Message }, new Usuario());
             }
+        }
+        public SalidaMod ActualizarFotoPerfil(int usuarioId, string fotoUrl)
+        {
+            var salida = new SalidaMod();
+            try
+            {
+                using var db = _conexionFll.ObtenerConexion();
+                db.Open();
+                using var cmd = new MySqlCommand("UPDATE Usuarios SET FotoURL = @p_FotoURL WHERE UsuarioID = @p_UsuarioID", db);
+                cmd.Parameters.AddWithValue("@p_FotoURL", fotoUrl);
+                cmd.Parameters.AddWithValue("@p_UsuarioID", usuarioId);
+
+                int filas = cmd.ExecuteNonQuery();
+                salida.Codigo = filas > 0 ? 1 : 0;
+                salida.Mensaje = filas > 0 ? "Foto de perfil actualizada." : "No se encontró el usuario.";
+            }
+            catch (Exception ex)
+            {
+                salida.Codigo = -1;
+                salida.Mensaje = ex.Message;
+            }
+            return salida;
         }
         public async Task<bool> GuardarCambios(Usuario usuario)
         {
@@ -783,10 +819,102 @@ namespace PetShopApi.DAL
             }
             catch (Exception ex)
             {
-                salida.Codigo = -1;
-                salida.Mensaje = ex.Message;
+                salida = ErroresBD.ASalida(ex, string.Empty);
             }
             return salida;
+        }
+        /// <summary>
+        /// Indica si la dirección pertenece al usuario indicado (evita que un usuario
+        /// modifique o elimine direcciones de otra cuenta).
+        /// </summary>
+        public bool DireccionPerteneceAUsuario(int direccionId, int usuarioId)
+        {
+            try
+            {
+                using var db = _conexionFll.ObtenerConexion();
+                db.Open();
+                using var cmd = new MySqlCommand(
+                    "SELECT COUNT(*) FROM Direcciones WHERE DireccionID = @DireccionID AND UsuarioID = @UsuarioID", db);
+                cmd.Parameters.AddWithValue("@DireccionID", direccionId);
+                cmd.Parameters.AddWithValue("@UsuarioID", usuarioId);
+                return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("Error verificando propietario de dirección: " + ex.Message);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Actualiza los datos editables del perfil. El teléfono NO se modifica aquí:
+        /// solo cambia tras verificarlo por WhatsApp (ver ActualizarTelefonoVerificado).
+        /// </summary>
+        public SalidaMod ActualizarPerfil(int usuarioId, string nombre, string apellido)
+        {
+            try
+            {
+                using var db = _conexionFll.ObtenerConexion();
+                db.Open();
+                using var cmd = new MySqlCommand(
+                    "UPDATE Usuarios SET Nombre = @Nombre, Apellido = @Apellido WHERE UsuarioID = @UsuarioID", db);
+                cmd.Parameters.AddWithValue("@Nombre", nombre);
+                cmd.Parameters.AddWithValue("@Apellido", apellido);
+                cmd.Parameters.AddWithValue("@UsuarioID", usuarioId);
+
+                int filas = cmd.ExecuteNonQuery();
+                return filas > 0
+                    ? new SalidaMod { Codigo = 1, Mensaje = "Perfil actualizado correctamente." }
+                    : new SalidaMod { Codigo = 0, Mensaje = "No se encontró el usuario." };
+            }
+            catch (Exception ex)
+            {
+                return new SalidaMod { Codigo = -1, Mensaje = ex.Message };
+            }
+        }
+
+        /// <summary>
+        /// Guarda el teléfono una vez que el código OTP fue validado y lo marca como verificado.
+        /// </summary>
+        public SalidaMod ActualizarTelefonoVerificado(int usuarioId, string telefono)
+        {
+            try
+            {
+                using var db = _conexionFll.ObtenerConexion();
+                db.Open();
+                using var cmd = new MySqlCommand(
+                    @"UPDATE Usuarios
+                         SET Telefono = @Telefono, EstaValidado = 1, CodigoWhatsApp = NULL
+                       WHERE UsuarioID = @UsuarioID", db);
+                cmd.Parameters.AddWithValue("@Telefono", telefono);
+                cmd.Parameters.AddWithValue("@UsuarioID", usuarioId);
+
+                int filas = cmd.ExecuteNonQuery();
+                return filas > 0
+                    ? new SalidaMod { Codigo = 1, Mensaje = "Teléfono verificado y actualizado." }
+                    : new SalidaMod { Codigo = 0, Mensaje = "No se encontró el usuario." };
+            }
+            catch (Exception ex)
+            {
+                return new SalidaMod { Codigo = -1, Mensaje = ex.Message };
+            }
+        }
+
+        private static bool TieneColumna(IDataRecord reader, string columna)
+        {
+            for (int i = 0; i < reader.FieldCount; i++)
+            {
+                if (reader.GetName(i).Equals(columna, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
+        private static string? LeerTextoOpcional(IDataRecord reader, string columna)
+        {
+            if (!TieneColumna(reader, columna)) return null;
+            var valor = reader[columna];
+            return valor == DBNull.Value ? null : valor.ToString();
         }
     }
 }

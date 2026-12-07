@@ -33,7 +33,16 @@ builder.Services.AddScoped<PedidosDAL>();
 builder.Services.AddScoped<ValidarSesionAttribute>();
 
 builder.Services.Configure<WhatsappSettings>(builder.Configuration.GetSection("WhatsappSettings"));
-builder.Services.AddScoped<IWhatsappService, WhatsappService>();
+builder.Services.AddHttpClient<IWhatsappService, WhatsappService>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(15);
+});
+builder.Services.AddHttpClient<GoogleTokenValidator>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(10);
+});
+builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<VerificacionTelefonoService>();
 
 var app = builder.Build();
 
@@ -46,11 +55,6 @@ app.UseSwaggerUI(c =>
     c.SwaggerEndpoint("/swagger/v1/swagger.json", "PetShop API V1");
     c.RoutePrefix = string.Empty;
 });
-
-if (app.Environment.IsDevelopment())
-{
-
-}
 
 app.UseAuthentication();
 app.UseAuthorization();

@@ -67,7 +67,9 @@ window.onload = async function () {
 
 async function cargarResumenCarrito(usuarioId) {
     try {
-        const response = await fetch(`${CONFIG.API_BASE_URL}/Pedidos/carrito/${usuarioId}`);
+        const response = await fetch(`${CONFIG.API_BASE_URL}/Pedidos/carrito/${usuarioId}`, {
+            headers: headersAuth()
+        });
         const data = await response.json();
 
         const lista = document.getElementById('chk-lista-productos');
