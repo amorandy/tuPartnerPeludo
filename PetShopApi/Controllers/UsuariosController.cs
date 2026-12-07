@@ -608,6 +608,20 @@ public class UsuariosController : ControllerBase
         }
     }
 
+    [HttpDelete("foto/{usuarioId:int}")]
+    public IActionResult EliminarFotoPerfil(int usuarioId)
+    {
+        if (!this.PuedeAccederA(usuarioId)) return this.AccesoDenegado();
+
+        // Se guarda "" (no NULL) para que el login con Google no vuelva a ponerla.
+        var salida = _usuarioDAL.ActualizarFotoPerfil(usuarioId, string.Empty);
+        if (salida.Codigo == 1)
+            return Ok(new { codigo = 1, mensaje = "Foto de perfil eliminada." });
+        return salida.Codigo == 0
+            ? NotFound(new { codigo = 0, mensaje = salida.Mensaje })
+            : StatusCode(500, new { codigo = -1, mensaje = salida.Mensaje });
+    }
+
     [HttpPost("enviar-codigo-whatsapp")]
     public async Task<IActionResult> EnviarCodigoWhatsApp(
         [FromBody] SolicitudCodigoRequest req,

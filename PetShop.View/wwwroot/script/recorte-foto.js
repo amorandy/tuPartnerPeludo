@@ -1,346 +1,466 @@
 /*
- * Editor de recorte de foto de perfil (sin librerías externas).
+ * Ventana "Cambiar foto" (al estilo de Outlook), sin librerías externas.
  *
- *   const blob = await abrirRecorteFoto(archivo);   // null si el usuario cancela
+ *   abrirCambioFoto({
+ *       fotoActual: 'https://...',          // se muestra al abrir
+ *       puedeEliminar: true,                // muestra "Eliminar foto"
+ *       onGuardar: async (blob) => true,    // nueva foto recortada (JPEG 512x512)
+ *       onEliminar: async () => true        // el usuario eliminó la foto
+ *   });
  *
- * Muestra la imagen en un modal con una guía circular. El usuario la arrastra
- * para encuadrarla, hace zoom (barra, rueda del mouse o pellizco) y la gira.
- * Devuelve un JPEG cuadrado de 512x512 (normalmente < 150 KB), así la foto
- * original puede pesar más de 2 MB: lo que se sube es el recorte.
+ * El usuario elige una imagen (botón, o arrastrándola a la ventana), la mueve
+ * dentro del círculo, la acerca (modo Zoom) o la gira (modo Rotar) con la
+ * barra, el mouse, el dedo o el teclado (flechas, + y -). "Guardar" se activa
+ * solo cuando hay un cambio. Se sube el recorte, por eso el archivo original
+ * puede pesar más de 2 MB.
  */
 (function () {
-    const TAMANO_SALIDA = 512;     // px del JPEG resultante
+    const TAMANO_SALIDA = 512;
     const CALIDAD_JPEG = 0.9;
-    const ZOOM_MAXIMO = 4;         // veces sobre el tamaño mínimo que cubre el área
-    const MB_MAXIMO_ORIGINAL = 20; // límite del archivo original (solo para no colgar el navegador)
+    const ZOOM_MAXIMO = 4;
+    const MB_MAXIMO_ORIGINAL = 20;
+    const FOTO_DEFECTO = 'images/default-user.png';
 
-    let modal, elementos, estado, resolver;
+    let modal, el, estado, opciones, pendiente, modo = 'zoom', guardando = false;
 
+    // ------------------------------------------------------------------ UI
     function crearModal() {
         if (modal) return;
 
-        const estilos = document.createElement('style');
-        estilos.textContent = `
-            #modalRecorteFoto .recorte-area { position: relative; margin: 0 auto; touch-action: none;
-                cursor: grab; border-radius: 12px; overflow: hidden; background: #1f2937; user-select: none; }
-            #modalRecorteFoto .recorte-area.arrastrando { cursor: grabbing; }
-            #modalRecorteFoto canvas.recorte-lienzo { display: block; width: 100%; height: 100%; }
-            #modalRecorteFoto .recorte-previa { width: 72px; height: 72px; border-radius: 50%;
-                border: 2px solid #e5e7eb; overflow: hidden; flex: 0 0 auto; }
-            #modalRecorteFoto .recorte-previa canvas { width: 100%; height: 100%; display: block; }
-            #modalRecorteFoto input[type=range] { accent-color: #9e8123; }
-            #modalRecorteFoto .btn-gold { background-color: #9e8123; color: #fff; border: none; }
-            #modalRecorteFoto .btn-gold:hover { background-color: #82691b; color: #fff; }
+        const css = document.createElement('style');
+        css.textContent = `
+            #modalCambioFoto .modal-content { border-radius: 14px; }
+            #modalCambioFoto .cf-area { position: relative; margin: 0 auto; background: #e5e7eb;
+                touch-action: none; user-select: none; outline: none; overflow: hidden; }
+            #modalCambioFoto .cf-area.editable { cursor: grab; }
+            #modalCambioFoto .cf-area.arrastrando { cursor: grabbing; }
+            #modalCambioFoto .cf-area:focus-visible { box-shadow: 0 0 0 3px rgba(158,129,35,.5); }
+            #modalCambioFoto .cf-area.soltar-aqui { box-shadow: inset 0 0 0 3px #9e8123; }
+            #modalCambioFoto canvas.cf-lienzo { display: block; width: 100%; height: 100%; }
+            #modalCambioFoto .cf-estatica { position: absolute; inset: 0; display: flex;
+                align-items: center; justify-content: center; }
+            #modalCambioFoto .cf-estatica img { border-radius: 50%; object-fit: cover; background: #fff;
+                box-shadow: 0 0 0 2px #fff, 0 2px 10px rgba(0,0,0,.15); }
+            #modalCambioFoto .cf-controles { max-width: 320px; margin: 14px auto 0; }
+            #modalCambioFoto .cf-controles .btn-icono { border: none; background: none; color: #374151;
+                width: 34px; height: 34px; border-radius: 50%; }
+            #modalCambioFoto .cf-controles .btn-icono:hover:not(:disabled) { background: #f3f4f6; }
+            #modalCambioFoto input[type=range] { accent-color: #9e8123; }
+            #modalCambioFoto .cf-modos { display: flex; justify-content: center; gap: 22px; margin-top: 2px; }
+            #modalCambioFoto .cf-modo { border: none; background: none; font-size: .78rem; color: #6b7280;
+                padding: 2px 4px 4px; border-bottom: 2px solid transparent; display: flex;
+                flex-direction: column; align-items: center; gap: 2px; }
+            #modalCambioFoto .cf-modo.activo { color: #111827; border-bottom-color: #9e8123; }
+            #modalCambioFoto .cf-modo:disabled { opacity: .45; }
+            #modalCambioFoto .cf-enlace { border: none; background: none; padding: 4px 0;
+                color: #8a6d12; display: flex; align-items: center; gap: 8px; }
+            #modalCambioFoto .cf-enlace:hover { text-decoration: underline; }
+            #modalCambioFoto .cf-enlace.peligro { color: #b42318; }
+            #modalCambioFoto .btn-gold { background-color: #9e8123; color: #fff; border: none; }
+            #modalCambioFoto .btn-gold:hover:not(:disabled) { background-color: #82691b; color: #fff; }
+            #modalCambioFoto .btn-gold:disabled { background-color: #d1d5db; color: #6b7280; }
         `;
-        document.head.appendChild(estilos);
+        document.head.appendChild(css);
 
-        const contenedor = document.createElement('div');
-        contenedor.innerHTML = `
-        <div class="modal fade" id="modalRecorteFoto" tabindex="-1" aria-labelledby="tituloRecorteFoto" aria-hidden="true"
+        const div = document.createElement('div');
+        div.innerHTML = `
+        <div class="modal fade" id="modalCambioFoto" tabindex="-1" aria-labelledby="tituloCambioFoto" aria-hidden="true"
              data-bs-backdrop="static" data-bs-keyboard="false">
             <div class="modal-dialog modal-dialog-centered">
-                <div class="modal-content border-0 shadow" style="border-radius: 16px;">
-                    <div class="modal-header border-0 pb-0">
-                        <h5 class="modal-title fw-bold" id="tituloRecorteFoto">Ajusta tu foto de perfil</h5>
+                <div class="modal-content border-0 shadow">
+                    <div class="modal-header border-0 pb-1">
+                        <h5 class="modal-title fw-bold" id="tituloCambioFoto">Cambiar foto</h5>
                         <button type="button" class="btn-close" data-accion="cancelar" aria-label="Cerrar"></button>
                     </div>
-                    <div class="modal-body">
-                        <p class="text-muted small mb-3">Arrastra la imagen para encuadrarla y usa el zoom para acercarla.
-                            Lo que quede dentro del círculo será tu foto.</p>
-                        <div class="recorte-area" data-ref="area">
-                            <canvas class="recorte-lienzo" data-ref="lienzo"></canvas>
+                    <div class="modal-body pt-2">
+                        <div class="cf-area" data-ref="area" tabindex="0" aria-label="Área de recorte de la foto">
+                            <canvas class="cf-lienzo d-none" data-ref="lienzo"></canvas>
+                            <div class="cf-estatica" data-ref="estatica"><img data-ref="fotoEstatica" alt="Foto actual"></div>
                         </div>
-                        <div class="d-flex align-items-center gap-2 mt-3">
-                            <button type="button" class="btn btn-sm btn-light border" data-accion="alejar" title="Alejar" aria-label="Alejar">
-                                <i class="fas fa-search-minus"></i></button>
-                            <input type="range" class="form-range flex-grow-1" min="0" max="1000" value="0" data-ref="zoom" aria-label="Zoom">
-                            <button type="button" class="btn btn-sm btn-light border" data-accion="acercar" title="Acercar" aria-label="Acercar">
-                                <i class="fas fa-search-plus"></i></button>
-                            <button type="button" class="btn btn-sm btn-light border ms-2" data-accion="girar" title="Girar 90°" aria-label="Girar 90 grados">
-                                <i class="fas fa-redo"></i></button>
+
+                        <div class="cf-controles">
+                            <div class="d-flex align-items-center gap-1">
+                                <button type="button" class="btn-icono" data-accion="menos" aria-label="Alejar"><i class="fas fa-search-minus"></i></button>
+                                <input type="range" class="form-range flex-grow-1" data-ref="barra" min="0" max="1000" value="0" aria-label="Zoom">
+                                <button type="button" class="btn-icono" data-accion="mas" aria-label="Acercar"><i class="fas fa-search-plus"></i></button>
+                            </div>
+                            <div class="cf-modos" role="tablist">
+                                <button type="button" class="cf-modo activo" data-modo="zoom" role="tab"><i class="fas fa-search-plus"></i> Zoom</button>
+                                <button type="button" class="cf-modo" data-modo="rotar" role="tab"><i class="fas fa-redo"></i> Rotar</button>
+                            </div>
                         </div>
-                        <div class="d-flex align-items-center gap-3 mt-3">
-                            <div class="recorte-previa"><canvas width="144" height="144" data-ref="previa"></canvas></div>
-                            <small class="text-muted">Vista previa: así se verá en tu perfil y en el menú.</small>
-                        </div>
+
+                        <p class="small text-secondary mt-3 mb-2" data-ref="ayuda"></p>
+
+                        <button type="button" class="cf-enlace" data-accion="elegir"><i class="fas fa-cloud-upload-alt"></i> <span>Cambiar foto</span></button>
+                        <button type="button" class="cf-enlace peligro" data-accion="eliminar"><i class="far fa-trash-alt"></i> <span>Eliminar foto</span></button>
+                        <input type="file" class="d-none" data-ref="archivo" accept="image/jpeg,image/png,image/webp">
                     </div>
                     <div class="modal-footer border-0 pt-0">
-                        <button type="button" class="btn btn-light border" data-accion="cancelar">Cancelar</button>
-                        <button type="button" class="btn btn-gold px-4" data-accion="guardar">
-                            <i class="fas fa-check me-1"></i> Guardar foto</button>
+                        <button type="button" class="btn btn-gold px-4" data-accion="guardar" disabled>Guardar</button>
+                        <button type="button" class="btn btn-light border px-3" data-accion="cancelar">Cancelar</button>
                     </div>
                 </div>
             </div>
         </div>`;
-        document.body.appendChild(contenedor.firstElementChild);
+        document.body.appendChild(div.firstElementChild);
 
-        const raiz = document.getElementById('modalRecorteFoto');
-        const ref = nombre => raiz.querySelector(`[data-ref="${nombre}"]`);
-        elementos = { raiz, area: ref('area'), lienzo: ref('lienzo'), zoom: ref('zoom'), previa: ref('previa') };
+        const raiz = document.getElementById('modalCambioFoto');
+        const ref = n => raiz.querySelector(`[data-ref="${n}"]`);
+        el = {
+            raiz, area: ref('area'), lienzo: ref('lienzo'), estatica: ref('estatica'), fotoEstatica: ref('fotoEstatica'),
+            barra: ref('barra'), ayuda: ref('ayuda'), archivo: ref('archivo'),
+            guardar: raiz.querySelector('[data-accion="guardar"]'),
+            eliminar: raiz.querySelector('[data-accion="eliminar"]'),
+            menos: raiz.querySelector('[data-accion="menos"]'),
+            mas: raiz.querySelector('[data-accion="mas"]'),
+            modos: raiz.querySelectorAll('.cf-modo')
+        };
         modal = new bootstrap.Modal(raiz);
 
         raiz.addEventListener('click', e => {
-            const boton = e.target.closest('[data-accion]');
-            if (!boton) return;
-            const accion = boton.dataset.accion;
-            if (accion === 'cancelar') terminar(null);
-            else if (accion === 'guardar') guardar();
-            else if (accion === 'acercar') cambiarZoom(estado.zoom * 1.15);
-            else if (accion === 'alejar') cambiarZoom(estado.zoom / 1.15);
-            else if (accion === 'girar') girar();
+            const modoBtn = e.target.closest('[data-modo]');
+            if (modoBtn && !modoBtn.disabled) { cambiarModo(modoBtn.dataset.modo); return; }
+            const b = e.target.closest('[data-accion]');
+            if (!b || b.disabled) return;
+            switch (b.dataset.accion) {
+                case 'cancelar': cerrar(); break;
+                case 'guardar': guardar(); break;
+                case 'elegir': el.archivo.click(); break;
+                case 'eliminar': marcarEliminar(); break;
+                case 'menos': modo === 'zoom' ? zoomPor(1 / 1.15) : rotarPor(-90); break;
+                case 'mas': modo === 'zoom' ? zoomPor(1.15) : rotarPor(90); break;
+            }
         });
-        elementos.zoom.addEventListener('input', () => cambiarZoom(zoomDesdeBarra(), false));
-        raiz.addEventListener('shown.bs.modal', () => { medirArea(); encuadrarInicial(); });
-        window.addEventListener('resize', () => { if (estado && raiz.classList.contains('show')) { medirArea(); limitar(); dibujar(); } });
-        raiz.addEventListener('keydown', e => {
-            if (e.key === 'Escape') { e.preventDefault(); terminar(null); }
+        raiz.addEventListener('keydown', e => { if (e.key === 'Escape' && !guardando) { e.preventDefault(); cerrar(); } });
+
+        el.archivo.addEventListener('change', () => {
+            const f = el.archivo.files[0];
+            el.archivo.value = '';
+            if (f) cargarArchivo(f);
+        });
+        el.barra.addEventListener('input', () => {
+            if (!estado) return;
+            if (modo === 'zoom') {
+                const z = Math.exp(Number(el.barra.value) / 1000 * Math.log(ZOOM_MAXIMO));
+                fijarZoom(z);
+            } else {
+                estado.angulo = Number(el.barra.value);
+                limitar(); dibujar();
+            }
         });
 
-        configurarArrastre();
+        raiz.addEventListener('shown.bs.modal', () => { medir(); if (estado) dibujar(); el.area.focus(); });
+        window.addEventListener('resize', () => {
+            if (raiz.classList.contains('show')) { medir(); if (estado) { limitar(); dibujar(); } }
+        });
+
+        configurarPunteros();
+        configurarTeclado();
+        configurarArrastrarArchivo();
     }
 
-    // --- Estado y geometría -------------------------------------------------
-    // El estado guarda el centro de la imagen (cx, cy) en coordenadas del área
-    // visible, el zoom (factor sobre el mínimo que cubre el área) y la rotación.
-
-    function medirArea() {
-        const cuerpo = elementos.raiz.querySelector('.modal-body');
-        const estilo = getComputedStyle(cuerpo);
-        const disponible = cuerpo.clientWidth - parseFloat(estilo.paddingLeft) - parseFloat(estilo.paddingRight);
-        const ancho = Math.floor(Math.min(360, disponible > 0 ? disponible : 360));
-        const dpr = window.devicePixelRatio || 1;
-        elementos.area.style.width = ancho + 'px';
-        elementos.area.style.height = ancho + 'px';
-        elementos.lienzo.width = Math.round(ancho * dpr);
-        elementos.lienzo.height = Math.round(ancho * dpr);
-        const viejo = estado.lado || ancho;
-        estado.cx = estado.cx * (ancho / viejo);
-        estado.cy = estado.cy * (ancho / viejo);
-        estado.lado = ancho;
-        estado.dpr = dpr;
-    }
-
-    function radioGuia() { return estado.lado * 0.45; }
-
-    // Tamaño de la imagen ya rotada (90/270 intercambian ancho y alto).
-    function dimensionesRotadas() {
-        const girada = estado.rotacion % 180 !== 0;
-        return girada
-            ? { w: estado.img.naturalHeight || estado.img.height, h: estado.img.naturalWidth || estado.img.width }
-            : { w: estado.img.naturalWidth || estado.img.width, h: estado.img.naturalHeight || estado.img.height };
-    }
-
-    // Escala mínima: la imagen cubre completo el cuadrado del círculo guía.
-    function escalaMinima() {
-        const { w, h } = dimensionesRotadas();
-        const diametro = radioGuia() * 2;
-        return Math.max(diametro / w, diametro / h);
-    }
-
-    function escalaActual() { return escalaMinima() * estado.zoom; }
-
-    function encuadrarInicial() {
-        estado.zoom = 1;
-        estado.cx = estado.lado / 2;
-        estado.cy = estado.lado / 2;
+    function cambiarModo(nuevo) {
+        modo = nuevo;
+        el.modos.forEach(b => b.classList.toggle('activo', b.dataset.modo === modo));
+        if (modo === 'zoom') {
+            el.barra.min = '0'; el.barra.max = '1000'; el.barra.step = '1';
+            el.barra.setAttribute('aria-label', 'Zoom');
+            el.menos.innerHTML = '<i class="fas fa-search-minus"></i>'; el.menos.setAttribute('aria-label', 'Alejar');
+            el.mas.innerHTML = '<i class="fas fa-search-plus"></i>'; el.mas.setAttribute('aria-label', 'Acercar');
+        } else {
+            el.barra.min = '-180'; el.barra.max = '180'; el.barra.step = '1';
+            el.barra.setAttribute('aria-label', 'Rotación');
+            el.menos.innerHTML = '<i class="fas fa-undo"></i>'; el.menos.setAttribute('aria-label', 'Girar a la izquierda');
+            el.mas.innerHTML = '<i class="fas fa-redo"></i>'; el.mas.setAttribute('aria-label', 'Girar a la derecha');
+        }
         sincronizarBarra();
-        dibujar();
-    }
-
-    // Impide dejar huecos dentro del círculo guía.
-    function limitar() {
-        const { w, h } = dimensionesRotadas();
-        const s = escalaActual();
-        const mitadW = (w * s) / 2, mitadH = (h * s) / 2;
-        const centro = estado.lado / 2, r = radioGuia();
-        estado.cx = Math.min(centro - r + mitadW, Math.max(centro + r - mitadW, estado.cx));
-        estado.cy = Math.min(centro - r + mitadH, Math.max(centro + r - mitadH, estado.cy));
-    }
-
-    function zoomDesdeBarra() {
-        // Barra logarítmica: se siente pareja al acercar y alejar.
-        const t = Number(elementos.zoom.value) / 1000;
-        return Math.exp(t * Math.log(ZOOM_MAXIMO));
     }
 
     function sincronizarBarra() {
-        elementos.zoom.value = String(Math.round(Math.log(estado.zoom) / Math.log(ZOOM_MAXIMO) * 1000));
+        if (!estado) { el.barra.value = modo === 'zoom' ? '0' : '0'; return; }
+        el.barra.value = modo === 'zoom'
+            ? String(Math.round(Math.log(estado.zoom) / Math.log(ZOOM_MAXIMO) * 1000))
+            : String(Math.round(normalizarAngulo(estado.angulo)));
     }
 
-    // Zoom manteniendo fijo un punto (por defecto el centro del área).
-    function cambiarZoom(nuevo, actualizarBarra = true, px = estado.lado / 2, py = estado.lado / 2) {
+    function actualizarInterfaz() {
+        const editable = !!estado;
+        el.lienzo.classList.toggle('d-none', !editable);
+        el.estatica.classList.toggle('d-none', editable);
+        el.area.classList.toggle('editable', editable);
+        el.barra.disabled = !editable;
+        el.menos.disabled = !editable;
+        el.mas.disabled = !editable;
+        el.modos.forEach(b => b.disabled = !editable);
+        el.guardar.disabled = !pendiente || guardando;
+        el.eliminar.classList.toggle('d-none', !(opciones.puedeEliminar && pendiente !== 'eliminar' && !estado));
+        el.ayuda.textContent = editable
+            ? 'Edita la foto moviéndola dentro del círculo o cambiando su tamaño. Puedes usar el mouse, el dedo o las teclas de dirección, + y − del teclado.'
+            : 'Elige una imagen JPG, PNG o WEBP (también puedes arrastrarla aquí). Podrás encuadrarla antes de guardarla.';
+        sincronizarBarra();
+    }
+
+    // ------------------------------------------------------------ Geometría
+    // Estado: imagen, zoom (≥1 sobre el mínimo que cubre el círculo), ángulo en
+    // grados y desplazamiento (ox, oy) del centro de la imagen respecto del
+    // centro del área.
+    function medir() {
+        const cuerpo = el.raiz.querySelector('.modal-body');
+        const cs = getComputedStyle(cuerpo);
+        const disponible = cuerpo.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+        const lado = Math.floor(Math.min(300, disponible > 0 ? disponible : 300));
+        const dpr = window.devicePixelRatio || 1;
+        el.area.style.width = lado + 'px';
+        el.area.style.height = lado + 'px';
+        el.lienzo.width = Math.round(lado * dpr);
+        el.lienzo.height = Math.round(lado * dpr);
+        const tamFoto = Math.round(lado - 24);
+        el.fotoEstatica.style.width = tamFoto + 'px';
+        el.fotoEstatica.style.height = tamFoto + 'px';
+        if (estado && estado.lado) {
+            const k = lado / estado.lado;
+            estado.ox *= k; estado.oy *= k;
+        }
+        if (estado) { estado.lado = lado; estado.dpr = dpr; }
+        medir.lado = lado; medir.dpr = dpr;
+    }
+
+    const radio = () => estado.lado / 2 - 12;
+    const ancho = () => estado.img.naturalWidth || estado.img.width;
+    const alto = () => estado.img.naturalHeight || estado.img.height;
+    const rad = g => g * Math.PI / 180;
+    const normalizarAngulo = g => { let a = ((g + 180) % 360 + 360) % 360 - 180; return a === -180 ? 180 : a; };
+
+    // Escala con la que el lado menor de la imagen mide el diámetro del círculo.
+    function escala() { return (2 * radio()) / Math.min(ancho(), alto()) * estado.zoom; }
+
+    // Mantiene el círculo siempre cubierto por la imagen (también girada): se
+    // pasa el centro del círculo al sistema de la imagen y se acota ahí.
+    function limitar() {
+        const s = escala(), r = radio();
+        const t = rad(estado.angulo), cos = Math.cos(t), sin = Math.sin(t);
+        const vx = -estado.ox, vy = -estado.oy;                 // imagen -> centro del círculo
+        let lx = vx * cos + vy * sin, ly = -vx * sin + vy * cos; // girado -θ
+        const mx = Math.max(0, ancho() * s / 2 - r), my = Math.max(0, alto() * s / 2 - r);
+        lx = Math.max(-mx, Math.min(mx, lx));
+        ly = Math.max(-my, Math.min(my, ly));
+        estado.ox = -(lx * cos - ly * sin);
+        estado.oy = -(lx * sin + ly * cos);
+    }
+
+    function fijarZoom(z, px, py) {
+        const c = estado.lado / 2;
+        px = px ?? c; py = py ?? c;
         const anterior = estado.zoom;
-        estado.zoom = Math.min(ZOOM_MAXIMO, Math.max(1, nuevo));
-        const factor = estado.zoom / anterior;
-        estado.cx = px + (estado.cx - px) * factor;
-        estado.cy = py + (estado.cy - py) * factor;
-        limitar();
-        if (actualizarBarra) sincronizarBarra();
-        dibujar();
+        estado.zoom = Math.min(ZOOM_MAXIMO, Math.max(1, z));
+        const f = estado.zoom / anterior;
+        const cx = c + estado.ox, cy = c + estado.oy;
+        estado.ox = px + (cx - px) * f - c;
+        estado.oy = py + (cy - py) * f - c;
+        limitar(); sincronizarBarra(); dibujar();
+    }
+    const zoomPor = f => estado && fijarZoom(estado.zoom * f);
+
+    function rotarPor(g) {
+        if (!estado) return;
+        estado.angulo = normalizarAngulo(estado.angulo + g);
+        limitar(); sincronizarBarra(); dibujar();
     }
 
-    function girar() {
-        estado.rotacion = (estado.rotacion + 90) % 360;
-        estado.cx = estado.lado / 2;
-        estado.cy = estado.lado / 2;
-        limitar();
-        dibujar();
+    function moverPor(dx, dy) {
+        estado.ox += dx; estado.oy += dy;
+        limitar(); dibujar();
     }
 
-    // Dibuja la imagen con el encuadre actual sobre un contexto de lado "lado".
-    function pintarImagen(ctx, lado, escalaLado) {
-        const s = escalaActual() * escalaLado;
-        const iw = estado.img.naturalWidth || estado.img.width;
-        const ih = estado.img.naturalHeight || estado.img.height;
+    function pintarImagen(ctx, k, desplazamiento) {
+        const c = estado.lado / 2, s = escala() * k;
         ctx.save();
-        ctx.translate(estado.cx * escalaLado, estado.cy * escalaLado);
-        ctx.rotate(estado.rotacion * Math.PI / 180);
+        ctx.translate((c + estado.ox) * k - desplazamiento, (c + estado.oy) * k - desplazamiento);
+        ctx.rotate(rad(estado.angulo));
         ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(estado.img, -iw * s / 2, -ih * s / 2, iw * s, ih * s);
+        ctx.drawImage(estado.img, -ancho() * s / 2, -alto() * s / 2, ancho() * s, alto() * s);
         ctx.restore();
     }
 
     function dibujar() {
-        const ctx = elementos.lienzo.getContext('2d');
         const { lado, dpr } = estado;
+        const ctx = el.lienzo.getContext('2d');
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.clearRect(0, 0, lado, lado);
-        pintarImagen(ctx, lado, 1);
+        ctx.fillStyle = '#e5e7eb';
+        ctx.fillRect(0, 0, lado, lado);
+        pintarImagen(ctx, 1, 0);
 
-        // Oscurece fuera del círculo guía.
-        const centro = lado / 2, r = radioGuia();
-        ctx.save();
-        ctx.fillStyle = 'rgba(17, 24, 39, 0.6)';
+        // Velo claro fuera del círculo (como Outlook) y borde blanco.
+        const c = lado / 2, r = radio();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.62)';
         ctx.beginPath();
         ctx.rect(0, 0, lado, lado);
-        ctx.arc(centro, centro, r, 0, Math.PI * 2, true);
+        ctx.arc(c, c, r, 0, Math.PI * 2, true);
         ctx.fill('evenodd');
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+        ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(centro, centro, r, 0, Math.PI * 2);
+        ctx.arc(c, c, r, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.restore();
-
-        // Vista previa pequeña con el recorte final.
-        const pctx = elementos.previa.getContext('2d');
-        recortar(pctx, elementos.previa.width);
     }
 
-    // Copia en ctx (cuadrado de "tamano" px) solo el cuadrado del círculo guía.
-    function recortar(ctx, tamano) {
-        const r = radioGuia();
-        const factor = tamano / (r * 2);
-        const desplazamiento = (estado.lado / 2 - r) * factor;
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.fillStyle = '#ffffff'; // fondo para PNG con transparencia
-        ctx.fillRect(0, 0, tamano, tamano);
-        ctx.translate(-desplazamiento, -desplazamiento);
-        pintarImagen(ctx, estado.lado * factor, factor);
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-    }
-
-    // --- Arrastre (mouse y táctil) y zoom con rueda / pellizco --------------
-    function configurarArrastre() {
-        const area = elementos.area;
-        const punteros = new Map();
-        let distanciaInicial = 0, zoomInicial = 1;
-
-        const posicion = e => {
-            const rect = area.getBoundingClientRect();
-            return { x: e.clientX - rect.left, y: e.clientY - rect.top };
-        };
+    // ----------------------------------------------------------- Interacción
+    function configurarPunteros() {
+        const area = el.area, punteros = new Map();
+        let distInicial = 0, zoomInicial = 1;
+        const pos = e => { const b = area.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
 
         area.addEventListener('pointerdown', e => {
+            if (!estado) return;
             area.setPointerCapture(e.pointerId);
-            punteros.set(e.pointerId, posicion(e));
+            punteros.set(e.pointerId, pos(e));
             area.classList.add('arrastrando');
             if (punteros.size === 2) {
                 const [a, b] = [...punteros.values()];
-                distanciaInicial = Math.hypot(a.x - b.x, a.y - b.y);
+                distInicial = Math.hypot(a.x - b.x, a.y - b.y);
                 zoomInicial = estado.zoom;
             }
         });
-
         area.addEventListener('pointermove', e => {
-            if (!punteros.has(e.pointerId)) return;
-            const anterior = punteros.get(e.pointerId);
-            const actual = posicion(e);
-            punteros.set(e.pointerId, actual);
-
-            if (punteros.size === 1) {
-                estado.cx += actual.x - anterior.x;
-                estado.cy += actual.y - anterior.y;
-                limitar();
-                dibujar();
-            } else if (punteros.size === 2 && distanciaInicial > 0) {
+            if (!estado || !punteros.has(e.pointerId)) return;
+            const antes = punteros.get(e.pointerId), ahora = pos(e);
+            punteros.set(e.pointerId, ahora);
+            if (punteros.size === 1) moverPor(ahora.x - antes.x, ahora.y - antes.y);
+            else if (punteros.size === 2 && distInicial > 0) {
                 const [a, b] = [...punteros.values()];
-                const distancia = Math.hypot(a.x - b.x, a.y - b.y);
-                cambiarZoom(zoomInicial * distancia / distanciaInicial, true, (a.x + b.x) / 2, (a.y + b.y) / 2);
+                fijarZoom(zoomInicial * Math.hypot(a.x - b.x, a.y - b.y) / distInicial, (a.x + b.x) / 2, (a.y + b.y) / 2);
             }
         });
-
         const soltar = e => {
             punteros.delete(e.pointerId);
-            if (punteros.size < 2) distanciaInicial = 0;
-            if (punteros.size === 0) area.classList.remove('arrastrando');
+            if (punteros.size < 2) distInicial = 0;
+            if (!punteros.size) area.classList.remove('arrastrando');
         };
         area.addEventListener('pointerup', soltar);
         area.addEventListener('pointercancel', soltar);
-
         area.addEventListener('wheel', e => {
+            if (!estado) return;
             e.preventDefault();
-            const p = posicion(e);
-            cambiarZoom(estado.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1), true, p.x, p.y);
+            const p = pos(e);
+            fijarZoom(estado.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1), p.x, p.y);
         }, { passive: false });
     }
 
-    // --- Flujo ---------------------------------------------------------------
-    function guardar() {
-        const salida = document.createElement('canvas');
-        salida.width = TAMANO_SALIDA;
-        salida.height = TAMANO_SALIDA;
-        recortar(salida.getContext('2d'), TAMANO_SALIDA);
-        salida.toBlob(blob => terminar(blob), 'image/jpeg', CALIDAD_JPEG);
+    function configurarTeclado() {
+        el.area.addEventListener('keydown', e => {
+            if (!estado) return;
+            const paso = e.shiftKey ? 30 : 8;
+            const acciones = {
+                ArrowLeft: () => moverPor(-paso, 0), ArrowRight: () => moverPor(paso, 0),
+                ArrowUp: () => moverPor(0, -paso), ArrowDown: () => moverPor(0, paso),
+                '+': () => zoomPor(1.1), '=': () => zoomPor(1.1), '-': () => zoomPor(1 / 1.1),
+                r: () => rotarPor(90), R: () => rotarPor(-90)
+            };
+            if (acciones[e.key]) { e.preventDefault(); acciones[e.key](); }
+        });
     }
 
-    function terminar(resultado) {
+    function configurarArrastrarArchivo() {
+        const zona = el.raiz.querySelector('.modal-content');
+        ['dragenter', 'dragover'].forEach(t => zona.addEventListener(t, e => {
+            if (![...(e.dataTransfer?.types || [])].includes('Files')) return;
+            e.preventDefault(); el.area.classList.add('soltar-aqui');
+        }));
+        ['dragleave', 'drop'].forEach(t => zona.addEventListener(t, () => el.area.classList.remove('soltar-aqui')));
+        zona.addEventListener('drop', e => {
+            const f = e.dataTransfer?.files?.[0];
+            if (!f) return;
+            e.preventDefault();
+            cargarArchivo(f);
+        });
+    }
+
+    // ------------------------------------------------------------------ Flujo
+    function avisar(msg) {
+        if (typeof EnviarMensaje === 'function') EnviarMensaje(0, msg); else alert(msg);
+    }
+
+    function cargarArchivo(archivo) {
+        if (!/^image\/(jpeg|png|webp)$/i.test(archivo.type)) { avisar('Formato no permitido. Usa JPG, PNG o WEBP.'); return; }
+        if (archivo.size > MB_MAXIMO_ORIGINAL * 1024 * 1024) { avisar(`La imagen es demasiado grande (máximo ${MB_MAXIMO_ORIGINAL} MB).`); return; }
+
+        const url = URL.createObjectURL(archivo);
+        const img = new Image();
+        img.onload = () => {
+            liberar();
+            estado = { img, url, zoom: 1, angulo: 0, ox: 0, oy: 0, lado: medir.lado, dpr: medir.dpr };
+            pendiente = 'nueva';
+            cambiarModo('zoom');
+            actualizarInterfaz();
+            dibujar();
+            el.area.focus();
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); avisar('No se pudo leer la imagen. Prueba con otro archivo.'); };
+        img.src = url;
+    }
+
+    function marcarEliminar() {
+        liberar();
+        pendiente = 'eliminar';
+        el.fotoEstatica.src = FOTO_DEFECTO;
+        actualizarInterfaz();
+    }
+
+    function liberar() {
         if (estado && estado.url) URL.revokeObjectURL(estado.url);
         estado = null;
-        modal.hide();
-        if (resolver) { const r = resolver; resolver = null; r(resultado); }
     }
 
-    function cargarImagen(archivo) {
-        return new Promise((ok, error) => {
-            const url = URL.createObjectURL(archivo);
-            const img = new Image();
-            img.onload = () => ok({ img, url });
-            img.onerror = () => { URL.revokeObjectURL(url); error(new Error('imagen no válida')); };
-            img.src = url;
-        });
-    }
-
-    window.abrirRecorteFoto = async function (archivo) {
-        if (!archivo || !/^image\/(jpeg|png|webp)$/i.test(archivo.type)) {
-            throw new Error('Formato no permitido. Usa JPG, PNG o WEBP.');
-        }
-        if (archivo.size > MB_MAXIMO_ORIGINAL * 1024 * 1024) {
-            throw new Error(`La imagen es demasiado grande (máximo ${MB_MAXIMO_ORIGINAL} MB).`);
-        }
-
-        crearModal();
-        let cargada;
-        try {
-            cargada = await cargarImagen(archivo);
-        } catch (e) {
-            throw new Error('No se pudo leer la imagen. Prueba con otro archivo.');
-        }
-
-        estado = { img: cargada.img, url: cargada.url, zoom: 1, rotacion: 0, cx: 0, cy: 0, lado: 0, dpr: 1 };
+    function exportar() {
         return new Promise(ok => {
-            resolver = ok;
-            modal.show(); // al mostrarse se mide el área y se dibuja (shown.bs.modal)
+            const salida = document.createElement('canvas');
+            salida.width = salida.height = TAMANO_SALIDA;
+            const ctx = salida.getContext('2d');
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, TAMANO_SALIDA, TAMANO_SALIDA);
+            const r = radio(), k = TAMANO_SALIDA / (2 * r);
+            pintarImagen(ctx, k, (estado.lado / 2 - r) * k);
+            salida.toBlob(ok, 'image/jpeg', CALIDAD_JPEG);
         });
+    }
+
+    async function guardar() {
+        if (!pendiente || guardando) return;
+        guardando = true;
+        const textoOriginal = el.guardar.innerHTML;
+        el.guardar.disabled = true;
+        el.guardar.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Guardando';
+        try {
+            let ok;
+            if (pendiente === 'nueva') ok = await opciones.onGuardar(await exportar());
+            else ok = await opciones.onEliminar();
+            if (ok !== false) cerrar(true);
+        } finally {
+            guardando = false;
+            el.guardar.innerHTML = textoOriginal;
+            if (el.raiz.classList.contains('show')) actualizarInterfaz();
+        }
+    }
+
+    function cerrar(forzar) {
+        if (guardando && !forzar) return;
+        liberar();
+        pendiente = null;
+        modal.hide();
+    }
+
+    window.abrirCambioFoto = function (opts) {
+        crearModal();
+        opciones = Object.assign({ fotoActual: FOTO_DEFECTO, puedeEliminar: false,
+            onGuardar: async () => true, onEliminar: async () => true }, opts || {});
+        liberar();
+        pendiente = null;
+        el.fotoEstatica.referrerPolicy = 'no-referrer';
+        el.fotoEstatica.onerror = () => { el.fotoEstatica.onerror = null; el.fotoEstatica.src = FOTO_DEFECTO; };
+        el.fotoEstatica.src = opciones.fotoActual || FOTO_DEFECTO;
+        cambiarModo('zoom');
+        actualizarInterfaz();
+        modal.show();
     };
 })();

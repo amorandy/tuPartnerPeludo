@@ -51,7 +51,8 @@
             width: 100%;
             height: 100%;
             object-fit: cover;
-            border-radius: 36px; /* Estilo squircle limpio */
+            border-radius: 50%; /* circular, igual que el recorte y el menú */
+            cursor: pointer;
             border: 3px solid #f1f5f9;
         }
 
@@ -215,7 +216,7 @@
                     </div>
 
                     <div>
-                        <button type="button" class="btn btn-dark w-100 py-2 rounded-3 fw-semibold" data-bs-toggle="modal" data-bs-target="#modalDirecciones" onclick="cargarDirecciones()">
+                        <button type="button" class="btn btn-dark w-100 py-2 rounded-3 fw-semibold" data-bs-toggle="modal" data-bs-target="#modalDirecciones">
                             <i class="fas fa-map-marked-alt me-2"></i> Gestionar Direcciones
                         </button>
                     </div>
@@ -229,16 +230,16 @@
                         <h5 class="fw-bold mb-3">Foto de perfil <i class="fas fa-camera text-secondary ms-1"></i></h5>
 
                         <div class="avatar-wrapper">
-                            <img src="images/default-user.png" id="preview-foto-perfil" class="avatar-img shadow-sm" alt="Foto de perfil">
-                            <label for="input-foto-perfil" class="btn-camera shadow" title="Cambiar foto">
+                            <img src="images/default-user.png" id="preview-foto-perfil" class="avatar-img shadow-sm" alt="Foto de perfil"
+                                 role="button" onclick="abrirEditorFoto()" title="Cambiar foto">
+                            <button type="button" class="btn-camera shadow" onclick="abrirEditorFoto()" title="Cambiar foto" aria-label="Cambiar foto">
                                 <i class="fas fa-camera"></i>
-                            </label>
-                            <input type="file" id="input-foto-perfil" accept="image/jpeg,image/png,image/webp" class="d-none">
+                            </button>
                         </div>
 
                         <p class="text-muted small px-3">
-                            Formatos permitidos: JPG, PNG o WEBP.
-                            Podrás encuadrarla y ver cómo queda antes de guardarla.
+                            Haz clic en la foto para cambiarla: podrás encuadrarla, acercarla
+                            o girarla antes de guardarla (JPG, PNG o WEBP).
                         </p>
                     </div>
                 </div>
@@ -248,39 +249,67 @@
     </div>
 
     <!-- MODAL: GESTIONAR DIRECCIONES -->
-    <div class="modal fade" id="modalDirecciones" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal fade" id="modalDirecciones" tabindex="-1" aria-labelledby="tituloModalDirecciones" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content border-0 shadow-lg" style="border-radius: 16px;">
                 <div class="modal-header border-bottom-0 pb-0">
-                    <h5 class="modal-title fw-bold"><i class="fas fa-map-marker-alt text-danger me-2"></i>Mis Direcciones</h5>
+                    <h5 class="modal-title fw-bold" id="tituloModalDirecciones"><i class="fas fa-map-marker-alt text-danger me-2"></i>Mis Direcciones</h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                 </div>
                 <div class="modal-body">
                     <!-- Lista de direcciones guardadas -->
-                    <div id="lista-direcciones" class="mb-4">
+                    <div id="lista-direcciones" class="mb-3">
                         <p class="text-muted text-center small py-3">Cargando tus direcciones...</p>
                     </div>
 
                     <hr>
 
-                    <!-- Formulario para agregar nueva dirección -->
-                    <h6 class="fw-bold mb-3">Agregar Nueva Dirección</h6>
-                    <form id="form-nueva-direccion" class="row g-3">
+                    <!-- Formulario: agregar o editar dirección -->
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <h6 class="fw-bold mb-0" id="titulo-form-direccion">Agregar Nueva Dirección</h6>
+                        <button type="button" class="btn btn-link btn-sm text-secondary d-none" id="btn-cancelar-edicion" onclick="cancelarEdicionDireccion()">
+                            <i class="fas fa-times me-1"></i> Cancelar edición
+                        </button>
+                    </div>
+                    <form id="form-nueva-direccion" class="row g-3" novalidate>
+                        <input type="hidden" id="dir-id" value="0">
                         <div class="col-md-4">
-                            <input type="text" id="dir-alias" class="form-control form-control-perfil" placeholder="Alias (ej. Casa, Trabajo)" required>
+                            <label class="form-label small text-muted mb-1" for="dir-alias">Alias</label>
+                            <input type="text" id="dir-alias" class="form-control form-control-perfil" list="alias-sugeridos"
+                                   placeholder="Casa, Trabajo..." maxlength="50" required>
+                            <datalist id="alias-sugeridos">
+                                <option value="Casa"></option>
+                                <option value="Trabajo"></option>
+                                <option value="Departamento"></option>
+                                <option value="Casa de mis padres"></option>
+                            </datalist>
                         </div>
                         <div class="col-md-8">
-                            <input type="text" id="dir-completa" class="form-control form-control-perfil" placeholder="Dirección completa (Calle, número, comuna)" required>
+                            <label class="form-label small text-muted mb-1" for="dir-completa">Dirección</label>
+                            <div class="input-group">
+                                <span class="input-group-text bg-white"><i class="fas fa-search text-muted"></i></span>
+                                <input type="text" id="dir-completa" class="form-control form-control-perfil" maxlength="255"
+                                       placeholder="Calle y número, comuna (ej. Agustinas 1022, Santiago)" required>
+                                <button type="button" class="btn btn-outline-secondary" id="btn-mi-ubicacion" title="Usar mi ubicación" aria-label="Usar mi ubicación">
+                                    <i class="fas fa-location-arrow"></i>
+                                </button>
+                            </div>
                         </div>
                         <div class="col-12">
-                            <input type="text" id="dir-referencias" class="form-control form-control-perfil" placeholder="Referencias (ej. Depto 402, portón negro)">
+                            <div id="mapa-direccion" class="rounded-3 border bg-light" style="height: 230px;" aria-label="Mapa de la dirección"></div>
+                            <div class="form-text small">Elige una sugerencia o haz clic en el mapa. Puedes mover el marcador para ajustar el punto.</div>
                         </div>
-                        <div class="col-12 d-flex justify-content-between align-items-center">
+                        <div class="col-12">
+                            <label class="form-label small text-muted mb-1" for="dir-referencias">Depto / referencias</label>
+                            <input type="text" id="dir-referencias" class="form-control form-control-perfil" maxlength="255"
+                                   placeholder="Ej. Depto 402, portón negro, dejar en conserjería">
+                        </div>
+                        <div class="col-12 d-flex justify-content-between align-items-center flex-wrap gap-2">
                             <div class="form-check">
                                 <input class="form-check-input" type="checkbox" id="dir-es-principal" checked>
                                 <label class="form-check-label small" for="dir-es-principal">Establecer como dirección principal</label>
                             </div>
-                            <button type="submit" class="btn btn-dark rounded-pill px-4">
+                            <button type="submit" class="btn btn-dark rounded-pill px-4" id="btn-guardar-direccion">
                                 <i class="fas fa-plus me-1"></i> Guardar Dirección
                             </button>
                         </div>
@@ -335,6 +364,7 @@
     <script src="script/master.js"></script>
     <script src="script/auth-utils.js"></script>
     <script src="script/recorte-foto.js"></script>
+    <script src="script/direccion-mapa.js"></script>
     <script src="script/perfil.js"></script>
 </body>
 </html>
