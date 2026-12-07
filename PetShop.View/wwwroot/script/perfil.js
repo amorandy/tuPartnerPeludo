@@ -20,11 +20,6 @@ document.addEventListener('DOMContentLoaded', () => {
         formVerificarWsp.addEventListener('submit', confirmarCodigoWhatsApp);
     }
 
-    // Antes el input de foto no tenía ningún listener y la foto nunca se subía.
-    const inputFoto = document.getElementById('input-foto-perfil');
-    if (inputFoto) {
-        inputFoto.addEventListener('change', previsualizarFoto);
-    }
 
     const inputTelefono = document.getElementById('perfil-telefono');
     if (inputTelefono) {
@@ -321,13 +316,44 @@ async function confirmarCodigoWhatsApp(e) {
 // ==========================================
 // 2. GESTIÓN DE DIRECCIONES
 // ==========================================
+// Lista con "Hacer principal", "Editar" y "Eliminar"; formulario con buscador
+// de direcciones y mapa (script/direccion-mapa.js, OpenStreetMap).
+let direccionesUsuario = [];
+let selectorDireccion = null;
+
+document.addEventListener('DOMContentLoaded', () => {
+    const modalEl = document.getElementById('modalDirecciones');
+    if (!modalEl) return;
+
+    if (window.SelectorDireccion) {
+        selectorDireccion = SelectorDireccion.crear({
+            input: document.getElementById('dir-completa'),
+            contenedorMapa: document.getElementById('mapa-direccion'),
+            botonUbicacion: document.getElementById('btn-mi-ubicacion')
+        });
+    }
+    modalEl.addEventListener('show.bs.modal', () => {
+        cancelarEdicionDireccion();
+        cargarDirecciones();
+    });
+    // El mapa necesita medir su contenedor ya visible.
+    modalEl.addEventListener('shown.bs.modal', () => selectorDireccion && selectorDireccion.refrescarMapa());
+});
+
 function abrirModalDirecciones() {
     const modalEl = document.getElementById('modalDirecciones');
-    if (modalEl) {
-        const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
-        modal.show();
-        cargarDirecciones();
-    }
+    if (modalEl) bootstrap.Modal.getOrCreateInstance(modalEl).show();
+}
+
+// Normaliza los nombres de propiedades (la API puede devolver camelCase o PascalCase).
+function normalizarDireccion(d) {
+    return {
+        id: Number(d.direccionID ?? d.DireccionID ?? 0),
+        alias: d.alias ?? d.Alias ?? '',
+        completa: d.direccionCompleta ?? d.DireccionCompleta ?? '',
+        referencias: d.referencias ?? d.Referencias ?? '',
+        esPrincipal: !!(d.esPrincipal ?? d.EsPrincipal)
+    };
 }
 
 async function cargarDirecciones() {
@@ -336,20 +362,18 @@ async function cargarDirecciones() {
 
     try {
         const response = await fetch(`${CONFIG.API_BASE_URL}/Usuarios/direcciones/${usuarioId}`, {
-            method: 'GET',
-            headers: {
-                'Authorization': `Bearer ${token}`,
-                'Content-Type': 'application/json'
-            }
+            headers: headersAuth({ 'Content-Type': 'application/json' })
         });
-
         if (!response.ok) return;
 
         const data = await response.json();
-        const direcciones = data.data || data.direcciones || (Array.isArray(data) ? data : []);
+        const lista = data.data || data.direcciones || (Array.isArray(data) ? data : []);
+        direccionesUsuario = lista.map(normalizarDireccion)
+            // La principal primero.
+            .sort((a, b) => Number(b.esPrincipal) - Number(a.esPrincipal));
 
-        renderizarDireccionPrincipal(direcciones);
-        renderizarListaDireccionesModal(direcciones);
+        renderizarDireccionPrincipal(direccionesUsuario);
+        renderizarListaDireccionesModal(direccionesUsuario);
     } catch (error) {
         console.error("Error cargando direcciones:", error);
     }
@@ -365,13 +389,9 @@ function renderizarDireccionPrincipal(direcciones) {
         return;
     }
 
-    const principal = direcciones.find(d => d.esPrincipal || d.EsPrincipal) || direcciones[0];
-    const alias = principal.alias || principal.Alias || 'Dirección';
-    const completa = principal.direccionCompleta || principal.DireccionCompleta || '';
-    const ref = principal.referencias || principal.Referencias || '';
-
-    calleEl.innerText = `${alias}: ${completa}`;
-    comunaEl.innerText = ref ? `Ref: ${ref}` : '';
+    const principal = direcciones.find(d => d.esPrincipal) || direcciones[0];
+    calleEl.innerText = `${principal.alias || 'Dirección'}: ${principal.completa}`;
+    comunaEl.innerText = principal.referencias ? `Ref: ${principal.referencias}` : '';
 }
 
 function renderizarListaDireccionesModal(direcciones) {
@@ -379,84 +399,166 @@ function renderizarListaDireccionesModal(direcciones) {
     if (!contenedor) return;
 
     if (!direcciones || direcciones.length === 0) {
-        contenedor.innerHTML = '<p class="text-muted small text-center py-3">No tienes direcciones guardadas aún.</p>';
+        contenedor.innerHTML = '<p class="text-muted small text-center py-3 mb-0">No tienes direcciones guardadas aún. Agrega la primera abajo.</p>';
         return;
     }
 
-    contenedor.innerHTML = direcciones.map(dir => {
-        const id = Number(dir.direccionID || dir.DireccionID);
-        const alias = escaparHtml(dir.alias || dir.Alias || 'Sin alias');
-        const completa = escaparHtml(dir.direccionCompleta || dir.DireccionCompleta || '');
-        const ref = escaparHtml(dir.referencias || dir.Referencias || '');
-        const esPrincipal = dir.esPrincipal || dir.EsPrincipal;
-
-        return `
-            <div class="d-flex justify-content-between align-items-center p-3 mb-2 bg-light rounded-3 border">
-                <div>
-                    ${esPrincipal ? '<span class="badge bg-dark me-2">Principal</span>' : ''}
-                    <span class="fw-bold small">${alias}</span>
-                    <div class="small">${completa}</div>
-                    ${ref ? `<div class="text-muted small">Ref: ${ref}</div>` : ''}
+    contenedor.innerHTML = direcciones.map(dir => `
+        <div class="d-flex justify-content-between align-items-center gap-3 p-3 mb-2 rounded-3 border ${dir.esPrincipal ? 'border-dark bg-light' : 'bg-white'}">
+            <div class="d-flex align-items-start gap-3 flex-grow-1" style="min-width:0">
+                <i class="fas ${dir.esPrincipal ? 'fa-home text-dark' : 'fa-map-marker-alt text-muted'} mt-1"></i>
+                <div style="min-width:0">
+                    <div class="mb-1">
+                        <span class="fw-bold small">${escaparHtml(dir.alias || 'Sin alias')}</span>
+                        ${dir.esPrincipal ? '<span class="badge bg-dark ms-2">Principal</span>' : ''}
+                    </div>
+                    <div class="small text-break">${escaparHtml(dir.completa)}</div>
+                    ${dir.referencias ? `<div class="text-muted small text-break">Ref: ${escaparHtml(dir.referencias)}</div>` : ''}
                 </div>
-                <button type="button" class="btn btn-outline-danger btn-sm rounded-pill" onclick="eliminarDireccion(${id}, this)">
+            </div>
+            <div class="d-flex align-items-center gap-2 flex-shrink-0">
+                ${dir.esPrincipal ? '' : `
+                <button type="button" class="btn btn-outline-dark btn-sm rounded-pill text-nowrap" onclick="marcarDireccionPrincipal(${dir.id}, this)">
+                    <i class="fas fa-star me-1"></i><span class="d-none d-sm-inline">Hacer principal</span>
+                </button>`}
+                <button type="button" class="btn btn-outline-secondary btn-sm rounded-circle" title="Editar" aria-label="Editar dirección" onclick="editarDireccion(${dir.id})">
+                    <i class="fas fa-pen"></i>
+                </button>
+                <button type="button" class="btn btn-outline-danger btn-sm rounded-circle" title="Eliminar" aria-label="Eliminar dirección" onclick="eliminarDireccion(${dir.id}, this)">
                     <i class="fas fa-trash-alt"></i>
                 </button>
             </div>
-        `;
-    }).join('');
+        </div>
+    `).join('');
+}
+
+/** Envía la dirección a la API: POST si es nueva, PUT si existe. */
+async function enviarDireccion(dir) {
+    const { usuarioId } = obtenerDatosSesion();
+    const esNueva = !dir.id;
+    const response = await fetch(`${CONFIG.API_BASE_URL}/Usuarios/direcciones${esNueva ? '' : '/' + dir.id}`, {
+        method: esNueva ? 'POST' : 'PUT',
+        headers: headersAuth({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+            DireccionID: dir.id || 0,
+            UsuarioID: usuarioId,
+            Alias: dir.alias,
+            DireccionCompleta: dir.completa,
+            Referencias: dir.referencias,
+            EsPrincipal: dir.esPrincipal
+        })
+    });
+    const data = await response.json().catch(() => ({}));
+    const codigo = data.codigo ?? data.Codigo ?? data.salida?.codigo;
+    const mensaje = data.mensaje ?? data.Mensaje ?? data.salida?.mensaje;
+    return { ok: response.ok && codigo === 1, mensaje };
+}
+
+async function marcarDireccionPrincipal(direccionId, boton) {
+    const dir = direccionesUsuario.find(d => d.id === direccionId);
+    if (!dir) return;
+
+    const original = boton.innerHTML;
+    boton.disabled = true;
+    boton.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+    try {
+        const { ok, mensaje } = await enviarDireccion({ ...dir, esPrincipal: true });
+        if (ok) {
+            EnviarMensaje(1, `"${dir.alias || 'Dirección'}" es ahora tu dirección principal.`);
+            await cargarDirecciones();
+            return;
+        }
+        EnviarMensaje(0, mensaje || "No se pudo cambiar la dirección principal.");
+    } catch (error) {
+        EnviarMensaje(-1, "Error al cambiar la dirección principal: " + error);
+    }
+    boton.disabled = false;
+    boton.innerHTML = original;
+}
+
+function editarDireccion(direccionId) {
+    const dir = direccionesUsuario.find(d => d.id === direccionId);
+    if (!dir) return;
+
+    document.getElementById('dir-id').value = dir.id;
+    document.getElementById('dir-alias').value = dir.alias;
+    document.getElementById('dir-referencias').value = dir.referencias;
+    document.getElementById('dir-es-principal').checked = dir.esPrincipal;
+    document.getElementById('titulo-form-direccion').innerText = `Editar "${dir.alias || 'dirección'}"`;
+    document.getElementById('btn-cancelar-edicion').classList.remove('d-none');
+    document.getElementById('btn-guardar-direccion').innerHTML = '<i class="fas fa-save me-1"></i> Guardar Cambios';
+
+    if (selectorDireccion) selectorDireccion.establecerTexto(dir.completa);
+    else document.getElementById('dir-completa').value = dir.completa;
+
+    document.getElementById('form-nueva-direccion').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    document.getElementById('dir-alias').focus({ preventScroll: true });
+}
+
+function cancelarEdicionDireccion() {
+    const form = document.getElementById('form-nueva-direccion');
+    if (!form) return;
+    form.reset();
+    form.classList.remove('was-validated');
+    document.getElementById('dir-id').value = '0';
+    // La primera dirección siempre queda como principal.
+    document.getElementById('dir-es-principal').checked = direccionesUsuario.length === 0;
+    document.getElementById('titulo-form-direccion').innerText = 'Agregar Nueva Dirección';
+    document.getElementById('btn-cancelar-edicion').classList.add('d-none');
+    document.getElementById('btn-guardar-direccion').innerHTML = '<i class="fas fa-plus me-1"></i> Guardar Dirección';
+    if (selectorDireccion) selectorDireccion.limpiar();
 }
 
 async function guardarNuevaDireccion(e) {
     e.preventDefault();
+    const form = e.target;
     const { usuarioId, token } = obtenerDatosSesion();
     if (usuarioId === 0 || !token) return;
 
-    const btnSubmit = e.target.querySelector('button[type="submit"]');
+    const dir = {
+        id: Number(document.getElementById('dir-id').value) || 0,
+        alias: document.getElementById('dir-alias').value.trim(),
+        completa: document.getElementById('dir-completa').value.trim(),
+        referencias: document.getElementById('dir-referencias').value.trim(),
+        esPrincipal: document.getElementById('dir-es-principal').checked || direccionesUsuario.length === 0
+    };
+
+    if (!dir.alias || !dir.completa) {
+        form.classList.add('was-validated');
+        EnviarMensaje(0, "Completa el alias y la dirección.");
+        return;
+    }
+    if (!/\d/.test(dir.completa.split(',')[0]) && !/s\/n|sin n[uú]mero/i.test(dir.completa)) {
+        EnviarMensaje(0, 'Falta el número de la calle (ej. "Agustinas 1022"). Si no tiene, escribe "S/N".');
+        document.getElementById('dir-completa').focus();
+        return;
+    }
+
+    const btnSubmit = document.getElementById('btn-guardar-direccion');
     const textoOriginal = btnSubmit.innerHTML;
     btnSubmit.disabled = true;
     btnSubmit.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i> Guardando...';
 
-    const payload = {
-        DireccionID: 0,
-        UsuarioID: usuarioId,
-        Alias: document.getElementById('dir-alias').value.trim(),
-        DireccionCompleta: document.getElementById('dir-completa').value.trim(),
-        Referencias: document.getElementById('dir-referencias').value.trim(),
-        EsPrincipal: document.getElementById('dir-es-principal').checked
-    };
-
     try {
-        const response = await fetch(`${CONFIG.API_BASE_URL}/Usuarios/direcciones`, {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${token}`,
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify(payload)
-        });
-
-        const data = await response.json();
-        const codigo = data.codigo ?? data.Codigo;
-        const mensaje = data.mensaje ?? data.Mensaje;
-
-        if (response.ok && codigo === 1) {
-            EnviarMensaje(1, mensaje || "Dirección guardada.");
-            e.target.reset();
+        const { ok, mensaje } = await enviarDireccion(dir);
+        if (ok) {
+            EnviarMensaje(1, mensaje || (dir.id ? "Dirección actualizada." : "Dirección guardada."));
             await cargarDirecciones();
-        } else {
-            EnviarMensaje(0, mensaje || "No se pudo guardar la dirección.");
+            cancelarEdicionDireccion();
+            return;
         }
+        EnviarMensaje(0, mensaje || "No se pudo guardar la dirección.");
     } catch (error) {
         EnviarMensaje(-1, "Error al guardar dirección: " + error);
     } finally {
         btnSubmit.disabled = false;
-        btnSubmit.innerHTML = textoOriginal;
+        if (btnSubmit.innerHTML.includes('fa-spinner')) btnSubmit.innerHTML = textoOriginal;
     }
 }
 
 async function eliminarDireccion(direccionId, boton) {
-    const { token } = obtenerDatosSesion();
-    if (!token) return;
+    const dir = direccionesUsuario.find(d => d.id === direccionId);
+    if (!confirm(`¿Eliminar la dirección "${dir?.alias || dir?.completa || ''}"?`)) return;
 
     const textoOriginal = boton.innerHTML;
     boton.disabled = true;
@@ -465,63 +567,46 @@ async function eliminarDireccion(direccionId, boton) {
     try {
         const response = await fetch(`${CONFIG.API_BASE_URL}/Usuarios/direcciones/${direccionId}`, {
             method: 'DELETE',
-            headers: {
-                'Authorization': `Bearer ${token}`
-            }
+            headers: headersAuth()
         });
 
         if (response.ok) {
             EnviarMensaje(1, "Dirección eliminada.");
+            if (Number(document.getElementById('dir-id').value) === direccionId) cancelarEdicionDireccion();
             await cargarDirecciones();
-        } else {
-            // El servidor explica el motivo (p. ej. dirección usada en pedidos).
-            const data = await response.json().catch(() => ({}));
-            EnviarMensaje(0, data.mensaje || data.Mensaje || "No se pudo eliminar la dirección.");
-            boton.disabled = false;
-            boton.innerHTML = textoOriginal;
+            return;
         }
+        // El servidor explica el motivo (p. ej. dirección usada en pedidos).
+        const data = await response.json().catch(() => ({}));
+        EnviarMensaje(0, data.mensaje || data.Mensaje || "No se pudo eliminar la dirección.");
     } catch (error) {
         EnviarMensaje(-1, "Error al eliminar dirección: " + error);
-        boton.disabled = false;
-        boton.innerHTML = textoOriginal;
     }
+    boton.disabled = false;
+    boton.innerHTML = textoOriginal;
 }
 
 // ==========================================
-// 3. FOTO DE PERFIL (RECORTE + SUBIDA)
+// 3. FOTO DE PERFIL (ventana "Cambiar foto", script/recorte-foto.js)
 // ==========================================
-// Al elegir una imagen se abre el editor (script/recorte-foto.js): el usuario
-// la encuadra, ve la vista previa y recién al pulsar "Guardar foto" se sube.
-// Se sube el recorte (JPEG 512x512), por eso el original puede pesar más de 2 MB.
-async function previsualizarFoto(event) {
-    const input = event.target;
-    const archivo = input.files[0];
-    input.value = ''; // permite volver a elegir el mismo archivo
-    if (!archivo) return;
-
-    let recorte;
-    try {
-        recorte = await abrirRecorteFoto(archivo);
-    } catch (error) {
-        EnviarMensaje(0, error.message);
-        return;
-    }
-    if (!recorte) return; // canceló
-
-    await subirFotoPerfil(recorte);
+// Muestra la foto actual; el usuario elige otra, la encuadra (zoom / rotar) y
+// solo al pulsar "Guardar" se sube el recorte (JPEG 512x512). Por eso el archivo
+// original puede pesar más de 2 MB. También permite eliminar la foto.
+function abrirEditorFoto() {
+    const { session } = obtenerDatosSesion();
+    const foto = fotoDeSesion(session);
+    abrirCambioFoto({
+        fotoActual: foto,
+        puedeEliminar: foto !== FOTO_USUARIO_POR_DEFECTO,
+        onGuardar: subirFotoPerfil,
+        onEliminar: eliminarFotoPerfil
+    });
 }
 
+/** Sube la foto recortada. Devuelve true si se guardó (cierra la ventana). */
 async function subirFotoPerfil(blob) {
-    const { session, usuarioId, token } = obtenerDatosSesion();
-    if (usuarioId === 0 || !token) return;
-
-    // Foto previa, para restaurarla si la subida falla.
-    const fotoAnterior = fotoDeSesion(session);
-    const urlLocal = URL.createObjectURL(blob);
-    aplicarFotoPerfil(urlLocal);
-
-    const preview = document.getElementById('preview-foto-perfil');
-    if (preview) preview.style.opacity = '0.6';
+    const { usuarioId, token } = obtenerDatosSesion();
+    if (usuarioId === 0 || !token || !blob) return false;
 
     const formData = new FormData();
     formData.append('archivo', new File([blob], 'perfil.jpg', { type: 'image/jpeg' }));
@@ -532,21 +617,40 @@ async function subirFotoPerfil(blob) {
             headers: { 'Authorization': `Bearer ${token}` },
             body: formData
         });
-
         const data = await response.json().catch(() => ({}));
         if (response.ok && data.fotoUrl) {
             aplicarFotoPerfil(data.fotoUrl);
             actualizarFotoEnSesion(data.fotoUrl);
             EnviarMensaje(1, "Foto de perfil actualizada.");
-        } else {
-            aplicarFotoPerfil(fotoAnterior);
-            EnviarMensaje(0, data.salida?.mensaje || data.mensaje || "No se pudo subir la imagen.");
+            return true;
         }
+        EnviarMensaje(0, data.salida?.mensaje || data.mensaje || "No se pudo subir la imagen.");
     } catch (error) {
-        aplicarFotoPerfil(fotoAnterior);
         EnviarMensaje(-1, "Error al subir la foto: " + error);
-    } finally {
-        if (preview) preview.style.opacity = '';
-        URL.revokeObjectURL(urlLocal);
     }
+    return false;
+}
+
+/** Quita la foto de la cuenta (vuelve la imagen genérica). */
+async function eliminarFotoPerfil() {
+    const { usuarioId, token } = obtenerDatosSesion();
+    if (usuarioId === 0 || !token) return false;
+
+    try {
+        const response = await fetch(`${CONFIG.API_BASE_URL}/Usuarios/foto/${usuarioId}`, {
+            method: 'DELETE',
+            headers: { 'Authorization': `Bearer ${token}` }
+        });
+        const data = await response.json().catch(() => ({}));
+        if (response.ok) {
+            aplicarFotoPerfil('');
+            actualizarFotoEnSesion('');
+            EnviarMensaje(1, data.mensaje || "Foto de perfil eliminada.");
+            return true;
+        }
+        EnviarMensaje(0, data.mensaje || "No se pudo eliminar la foto.");
+    } catch (error) {
+        EnviarMensaje(-1, "Error al eliminar la foto: " + error);
+    }
+    return false;
 }

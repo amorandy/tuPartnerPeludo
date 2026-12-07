@@ -338,7 +338,7 @@ window.handleCredentialResponse = async function (response) {
                 id: data.id,           // ¡Aquí ya vendrá el 116!
                 email: data.email,
                 nombre: data.user,     // Nombre desde la BD
-                fotoURL: data.fotoURL || userData.picture || null,
+                fotoURL: data.fotoURL ?? userData.picture ?? null, // "" = el usuario eliminó su foto
                 tipo: "google",
                 rol: data.rol
             };

@@ -487,7 +487,7 @@ namespace PetShopApi.DAL
                 return (new SalidaMod { Codigo = -1, Mensaje = ex.Message }, new Usuario());
             }
         }
-        public SalidaMod ActualizarFotoPerfil(int usuarioId, string fotoUrl)
+        public SalidaMod ActualizarFotoPerfil(int usuarioId, string? fotoUrl)
         {
             var salida = new SalidaMod();
             try
@@ -495,7 +495,8 @@ namespace PetShopApi.DAL
                 using var db = _conexionFll.ObtenerConexion();
                 db.Open();
                 using var cmd = new MySqlCommand("UPDATE Usuarios SET FotoURL = @p_FotoURL WHERE UsuarioID = @p_UsuarioID", db);
-                cmd.Parameters.AddWithValue("@p_FotoURL", fotoUrl);
+                // "" = el usuario eliminó su foto (NULL = nunca tuvo; ahí se usa la de Google).
+                cmd.Parameters.AddWithValue("@p_FotoURL", fotoUrl ?? string.Empty);
                 cmd.Parameters.AddWithValue("@p_UsuarioID", usuarioId);
 
                 int filas = cmd.ExecuteNonQuery();
@@ -512,7 +513,8 @@ namespace PetShopApi.DAL
         /// <summary>
         /// Devuelve la foto guardada del usuario. Si no tiene y se entrega una foto de
         /// respaldo (la de Google), la guarda primero: así no se pisa una foto que el
-        /// usuario haya subido desde su perfil.
+        /// usuario haya subido desde su perfil. Solo se usa cuando FotoURL es NULL
+        /// (nunca tuvo foto); "" significa que la eliminó y no se le vuelve a poner.
         /// </summary>
         public string? ObtenerFotoUsuario(int usuarioId, string? fotoRespaldo = null)
         {
@@ -526,7 +528,7 @@ namespace PetShopApi.DAL
                     && fotoRespaldo.Length <= 500)
                 {
                     using var upd = new MySqlCommand(
-                        "UPDATE Usuarios SET FotoURL = @FotoURL WHERE UsuarioID = @UsuarioID AND (FotoURL IS NULL OR FotoURL = '')", db);
+                        "UPDATE Usuarios SET FotoURL = @FotoURL WHERE UsuarioID = @UsuarioID AND FotoURL IS NULL", db);
                     upd.Parameters.AddWithValue("@FotoURL", fotoRespaldo);
                     upd.Parameters.AddWithValue("@UsuarioID", usuarioId);
                     upd.ExecuteNonQuery();
