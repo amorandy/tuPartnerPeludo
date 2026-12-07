@@ -1,8 +1,9 @@
-﻿document.addEventListener('DOMContentLoaded', () => {
+﻿const FOTO_POR_DEFECTO = 'images/default-user.png';
+
+document.addEventListener('DOMContentLoaded', () => {
     cargarDatosPerfil();
     cargarDirecciones();
 
-    // Eventos de formularios
     const formPerfil = document.getElementById('form-perfil');
     if (formPerfil) {
         formPerfil.addEventListener('submit', guardarCambiosPerfil);
@@ -12,9 +13,49 @@
     if (formDireccion) {
         formDireccion.addEventListener('submit', guardarNuevaDireccion);
     }
+
+    const formVerificarWsp = document.getElementById('form-verificar-whatsapp');
+    if (formVerificarWsp) {
+        formVerificarWsp.addEventListener('submit', confirmarCodigoWhatsApp);
+    }
+
+    // Antes el input de foto no tenía ningún listener y la foto nunca se subía.
+    const inputFoto = document.getElementById('input-foto-perfil');
+    if (inputFoto) {
+        inputFoto.addEventListener('change', previsualizarFoto);
+    }
+
+    const inputTelefono = document.getElementById('perfil-telefono');
+    if (inputTelefono) {
+        inputTelefono.addEventListener('input', () => {
+            const actual = inputTelefono.value.replace(/\D/g, '');
+            actualizarEstadoTelefono(actual === telefonoGuardado && telefonoVerificado);
+        });
+    }
 });
 
-// Helper para obtener usuarioId y token de forma segura
+// Estado del teléfono guardado en la cuenta (para saber si el usuario lo cambió).
+let telefonoGuardado = '';
+let telefonoVerificado = false;
+
+function actualizarEstadoTelefono(verificado) {
+    const btn = document.getElementById('btn-verificar-telefono');
+    const estado = document.getElementById('estado-telefono');
+    if (btn) {
+        btn.classList.toggle('btn-outline-success', verificado);
+        btn.classList.toggle('btn-outline-dark', !verificado);
+        btn.innerHTML = verificado
+            ? '<i class="fas fa-check-circle me-1"></i> Teléfono Verificado'
+            : '<i class="fas fa-mobile-alt me-1"></i> Verificar / Cambiar Teléfono';
+    }
+    if (estado) {
+        estado.innerText = verificado
+            ? 'Tu teléfono está verificado.'
+            : 'Para cambiar tu teléfono debes verificarlo por WhatsApp.';
+        estado.classList.toggle('text-success', verificado);
+    }
+}
+
 function obtenerDatosSesion() {
     const sessionStr = localStorage.getItem('user_session') || '{}';
     const session = JSON.parse(sessionStr);
@@ -30,9 +71,11 @@ async function cargarDatosPerfil() {
     const { session, usuarioId, token } = obtenerDatosSesion();
     if (usuarioId === 0 || !token) return;
 
-    // Precarga rápida desde localStorage mientras responde la API
-    if (session.nombre) document.getElementById('perfil-nombre').value = session.nombre;
-    if (session.email) document.getElementById('perfil-email').value = session.email;
+    const navName = document.getElementById('user-name');
+    const navEmail = document.getElementById('user-email');
+    if (navName && session.nombre) navName.innerText = session.nombre;
+    if (navEmail && session.email) navEmail.innerText = session.email;
+    aplicarFotoPerfil(session.fotoURL || session.fotoUrl);
 
     try {
         const response = await fetch(`${CONFIG.API_BASE_URL}/Usuarios/${usuarioId}`, {
@@ -45,24 +88,48 @@ async function cargarDatosPerfil() {
 
         if (!response.ok) return;
 
-        const data = await response.json();
-        const usuario = data.data || data.salida?.data || data;
+        const res = await response.json();
+        const usuario = res.data || res.salida?.data || res;
 
         if (usuario) {
-            document.getElementById('perfil-nombre').value = usuario.nombre || usuario.Nombre || '';
-            document.getElementById('perfil-apellido').value = usuario.apellido || usuario.Apellido || '';
-            document.getElementById('perfil-email').value = usuario.email || usuario.Email || session.email || '';
-            document.getElementById('perfil-telefono').value = usuario.telefono || usuario.Telefono || '';
+            const nombre = usuario.nombre || usuario.Nombre || '';
+            const apellido = usuario.apellido || usuario.Apellido || '';
+            const email = usuario.email || usuario.Email || session.email || '';
+            const telefono = usuario.telefono || usuario.Telefono || '';
+            const fotoUrl = usuario.fotoURL || usuario.FotoURL || '';
 
-            const fotoUrl = usuario.fotoUrl || usuario.FotoUrl;
-            if (fotoUrl) {
-                document.getElementById('preview-foto-perfil').src = fotoUrl;
-                const iconoNav = document.getElementById('icono-usuario');
-                if (iconoNav) iconoNav.src = fotoUrl;
-            }
+            document.getElementById('perfil-nombre').value = nombre;
+            document.getElementById('perfil-apellido').value = apellido;
+            document.getElementById('perfil-email').value = email;
+            document.getElementById('perfil-telefono').value = telefono;
+
+            telefonoGuardado = String(telefono).replace(/\D/g, '');
+            telefonoVerificado = (usuario.estaValidado ?? usuario.EstaValidado) === true && telefonoGuardado !== '';
+            actualizarEstadoTelefono(telefonoVerificado);
+
+            if (navName) navName.innerText = nombre || 'USUARIO';
+            if (navEmail) navEmail.innerText = email;
+
+            aplicarFotoPerfil(fotoUrl);
         }
     } catch (error) {
         EnviarMensaje(-1, "Error al cargar los datos del perfil: " + error);
+    }
+}
+
+function aplicarFotoPerfil(url) {
+    const srcFinal = url && url.trim() !== '' ? url : FOTO_POR_DEFECTO;
+
+    const preview = document.getElementById('preview-foto-perfil');
+    const iconoNav = document.getElementById('icono-usuario');
+
+    if (preview) {
+        preview.src = srcFinal;
+        preview.onerror = () => { preview.src = FOTO_POR_DEFECTO; };
+    }
+    if (iconoNav) {
+        iconoNav.src = srcFinal;
+        iconoNav.onerror = () => { iconoNav.src = FOTO_POR_DEFECTO; };
     }
 }
 
@@ -76,12 +143,19 @@ async function guardarCambiosPerfil(e) {
     btnGuardar.disabled = true;
     btnGuardar.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i> Guardando...';
 
+    // El teléfono no se envía aquí: solo se actualiza tras verificarlo por WhatsApp.
     const payload = {
         Id: usuarioId,
         Nombre: document.getElementById('perfil-nombre').value.trim(),
-        Apellido: document.getElementById('perfil-apellido').value.trim(),
-        Telefono: document.getElementById('perfil-telefono').value.trim()
+        Apellido: document.getElementById('perfil-apellido').value.trim()
     };
+
+    if (payload.Nombre.length < 2) {
+        EnviarMensaje(0, "El nombre debe tener al menos 2 caracteres.");
+        btnGuardar.disabled = false;
+        btnGuardar.innerHTML = textoOriginal;
+        return;
+    }
 
     try {
         const response = await fetch(`${CONFIG.API_BASE_URL}/Usuarios/actualizar-perfil`, {
@@ -99,7 +173,6 @@ async function guardarCambiosPerfil(e) {
         if (response.ok && (salida.codigo === 1 || data.codigo === 1)) {
             EnviarMensaje(1, salida.mensaje || "Perfil actualizado correctamente.");
 
-            // Actualizamos el nombre en localStorage y en el navbar
             session.nombre = payload.Nombre;
             localStorage.setItem('user_session', JSON.stringify(session));
             const navName = document.getElementById('user-name');
@@ -114,15 +187,139 @@ async function guardarCambiosPerfil(e) {
         btnGuardar.innerHTML = textoOriginal;
     }
 }
+function abrirModalVerificarTelefono() {
+    iniciarVerificacionTelefono(false);
+}
 
-function iniciarVerificacionTelefono() {
-    const telefono = document.getElementById('perfil-telefono').value.trim();
-    if (!telefono) {
-        EnviarMensaje(0, "Ingresa un número de teléfono antes de verificar.");
+// ==========================================
+// 4. VERIFICACIÓN DE TELÉFONO POR WHATSAPP
+// ==========================================
+async function iniciarVerificacionTelefono(esReenvio = false) {
+    const { usuarioId, token } = obtenerDatosSesion();
+    if (usuarioId === 0 || !token) return;
+
+    const telefonoInput = document.getElementById('perfil-telefono').value.trim();
+    let soloDigitos = telefonoInput.replace(/\D/g, '');
+    if (soloDigitos.length === 11 && soloDigitos.startsWith('56')) soloDigitos = soloDigitos.slice(2);
+
+    if (soloDigitos.length !== 9 || !soloDigitos.startsWith('9')) {
+        EnviarMensaje(0, "Ingresa un celular válido de 9 dígitos (ej: 9 1234 5678).");
         return;
     }
-    // Aquí luego conectaremos el envío de código por WhatsApp/SMS
-    EnviarMensaje(1, "Enviando código de verificación al +56 " + telefono + "...");
+
+    if (!esReenvio && soloDigitos === telefonoGuardado && telefonoVerificado) {
+        EnviarMensaje(1, "Este teléfono ya está verificado. Escribe un número nuevo si deseas cambiarlo.");
+        return;
+    }
+
+    const btn = esReenvio
+        ? document.getElementById('btn-reenviar-codigo')
+        : document.getElementById('btn-verificar-telefono');
+
+    const textoOriginal = btn ? btn.innerHTML : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i> Enviando...';
+    }
+
+    try {
+        const response = await fetch(`${CONFIG.API_BASE_URL}/Usuarios/enviar-codigo-whatsapp`, {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${token}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                UsuarioID: usuarioId,
+                Telefono: soloDigitos
+            })
+        });
+
+        const data = await response.json().catch(() => ({}));
+        const codigo = data.codigo ?? data.Codigo;
+        const mensaje = data.mensaje ?? data.Mensaje;
+
+        if (response.ok && codigo === 1) {
+            EnviarMensaje(1, mensaje || "Código enviado a tu WhatsApp.");
+            document.getElementById('lbl-telefono-verificacion').innerText = `+56 ${soloDigitos}`;
+            setTimeout(() => document.getElementById('input-codigo-whatsapp')?.focus(), 400);
+            document.getElementById('input-codigo-whatsapp').value = '';
+
+            if (!esReenvio) {
+                const modalEl = document.getElementById('modalVerificarTelefono');
+                bootstrap.Modal.getOrCreateInstance(modalEl).show();
+            }
+        } else {
+            EnviarMensaje(0, mensaje || "No se pudo enviar el código por WhatsApp.");
+        }
+    } catch (error) {
+        EnviarMensaje(-1, "Error al solicitar código: " + error);
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = textoOriginal;
+        }
+    }
+}
+
+async function confirmarCodigoWhatsApp(e) {
+    e.preventDefault();
+    const { usuarioId, token } = obtenerDatosSesion();
+    if (usuarioId === 0 || !token) return;
+
+    const telefono = document.getElementById('perfil-telefono').value.replace(/\D/g, '');
+    const codigoIngresado = document.getElementById('input-codigo-whatsapp').value.trim();
+
+    if (!/^\d{6}$/.test(codigoIngresado)) {
+        EnviarMensaje(0, "El código debe tener 6 dígitos.");
+        return;
+    }
+
+    const btnConfirmar = document.getElementById('btn-confirmar-codigo');
+    const textoOriginal = btnConfirmar.innerHTML;
+    btnConfirmar.disabled = true;
+    btnConfirmar.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i> Validando...';
+
+    try {
+        const response = await fetch(`${CONFIG.API_BASE_URL}/Usuarios/verificar-codigo-whatsapp`, {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${token}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                UsuarioID: usuarioId,
+                Telefono: telefono,
+                Codigo: codigoIngresado
+            })
+        });
+
+        const data = await response.json().catch(() => ({}));
+        const codigo = data.codigo ?? data.Codigo;
+        const mensaje = data.mensaje ?? data.Mensaje;
+
+        if (response.ok && codigo === 1) {
+            EnviarMensaje(1, mensaje || "¡Teléfono verificado correctamente!");
+
+            const modalEl = document.getElementById('modalVerificarTelefono');
+            const modalInstance = bootstrap.Modal.getInstance(modalEl);
+            if (modalInstance) modalInstance.hide();
+
+            // El servidor devuelve el número que realmente quedó verificado.
+            const telefonoFinal = String(data.telefono || telefono).replace(/\D/g, '');
+            document.getElementById('perfil-telefono').value = telefonoFinal;
+            telefonoGuardado = telefonoFinal;
+            telefonoVerificado = true;
+            actualizarEstadoTelefono(true);
+        } else {
+            EnviarMensaje(0, mensaje || "Código incorrecto. Intenta nuevamente.");
+        }
+    } catch (error) {
+        EnviarMensaje(-1, "Error al verificar el código: " + error);
+    } finally {
+        btnConfirmar.disabled = false;
+        btnConfirmar.innerHTML = textoOriginal;
+    }
 }
 
 // ==========================================
@@ -165,7 +362,7 @@ async function cargarDirecciones() {
 function renderizarDireccionPrincipal(direcciones) {
     const calleEl = document.getElementById('dir-principal-calle');
     const comunaEl = document.getElementById('dir-principal-comuna');
-
+    if (!calleEl || !comunaEl) return;
     if (!direcciones || direcciones.length === 0) {
         calleEl.innerText = "Aún no tienes una dirección registrada.";
         comunaEl.innerText = "Haz clic en Gestionar Direcciones para agregar una.";
@@ -191,10 +388,10 @@ function renderizarListaDireccionesModal(direcciones) {
     }
 
     contenedor.innerHTML = direcciones.map(dir => {
-        const id = dir.direccionID || dir.DireccionID;
-        const alias = dir.alias || dir.Alias || 'Sin alias';
-        const completa = dir.direccionCompleta || dir.DireccionCompleta || '';
-        const ref = dir.referencias || dir.Referencias || '';
+        const id = Number(dir.direccionID || dir.DireccionID);
+        const alias = escaparHtml(dir.alias || dir.Alias || 'Sin alias');
+        const completa = escaparHtml(dir.direccionCompleta || dir.DireccionCompleta || '');
+        const ref = escaparHtml(dir.referencias || dir.Referencias || '');
         const esPrincipal = dir.esPrincipal || dir.EsPrincipal;
 
         return `
@@ -295,18 +492,58 @@ async function eliminarDireccion(direccionId, boton) {
 // ==========================================
 // 3. FOTO DE PERFIL (PREVISUALIZACIÓN)
 // ==========================================
-function previsualizarFoto(event) {
+async function previsualizarFoto(event) {
     const archivo = event.target.files[0];
     if (!archivo) return;
 
-    if (archivo.size > 2 * 1024 * 1024) {
-        EnviarMensaje(0, "La imagen supera el máximo permitido de 2MB.");
+    const tiposPermitidos = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!tiposPermitidos.includes(archivo.type)) {
+        EnviarMensaje(0, "Formato no permitido. Usa JPG, PNG o WEBP.");
+        event.target.value = '';
         return;
     }
 
+    if (archivo.size > 2 * 1024 * 1024) {
+        EnviarMensaje(0, "La imagen supera el máximo permitido de 2MB.");
+        event.target.value = '';
+        return;
+    }
+
+    // Foto previa, para restaurarla si la subida falla.
+    const fotoAnterior = obtenerDatosSesion().session.fotoURL || '';
+
     const reader = new FileReader();
-    reader.onload = function (e) {
-        document.getElementById('preview-foto-perfil').src = e.target.result;
-    };
+    reader.onload = (e) => aplicarFotoPerfil(e.target.result);
     reader.readAsDataURL(archivo);
+
+    const { session, usuarioId, token } = obtenerDatosSesion();
+    const formData = new FormData();
+    formData.append('archivo', archivo);
+
+    try {
+        EnviarMensaje(1, "Subiendo foto de perfil...");
+        const response = await fetch(`${CONFIG.API_BASE_URL}/Usuarios/subir-foto/${usuarioId}`, {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${token}`
+            },
+            body: formData
+        });
+
+        const data = await response.json().catch(() => ({}));
+        if (response.ok && data.fotoUrl) {
+            aplicarFotoPerfil(data.fotoUrl);
+            session.fotoURL = data.fotoUrl;
+            localStorage.setItem('user_session', JSON.stringify(session));
+            EnviarMensaje(1, "Foto de perfil actualizada.");
+        } else {
+            aplicarFotoPerfil(fotoAnterior);
+            EnviarMensaje(0, data.salida?.mensaje || data.mensaje || "No se pudo subir la imagen.");
+        }
+    } catch (error) {
+        aplicarFotoPerfil(fotoAnterior);
+        EnviarMensaje(-1, "Error al subir la foto: " + error);
+    } finally {
+        event.target.value = '';
+    }
 }

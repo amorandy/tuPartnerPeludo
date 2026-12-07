@@ -278,13 +278,17 @@ async function eliminarItem(detalleId) {
     }
     try {
         const response = await fetch(`${CONFIG.API_BASE_URL}/Pedidos/eliminar/${detalleId}`, {
-            method: 'DELETE'
+            method: 'DELETE',
+            headers: headersAuth()
         });
-        const data = await response.json();
-        //EnviarMensaje(data.codigo, data.mensaje);
+        if (!response.ok) {
+            const data = await response.json().catch(() => ({}));
+            EnviarMensaje(0, data.mensaje || "No se pudo eliminar el producto del carrito.");
+        }
         await refrescarTablaCarrito();
     } catch (e) {
-        EnviarMensaje(data.codigo, data.mensaje);
+        // Antes se usaba "data" fuera de su ámbito y el catch lanzaba otro error.
+        EnviarMensaje(-1, "Error de conexión al eliminar el producto.");
     } finally {
         if (btnPago) {
             btnPago.disabled = false;

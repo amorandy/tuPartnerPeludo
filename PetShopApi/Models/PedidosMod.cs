@@ -12,7 +12,7 @@ namespace PetShopApi.Models
         public int PedidoID { get; set; }
         public decimal Total { get; set; }
 
-        // Nuevos campos para el panel de administración
+        // Nuevos campos para el panel de administraciÃ³n
         public string Estado { get; set; } = string.Empty;
         public DateTime Fecha { get; set; }
         public string ClienteNombre { get; set; } = string.Empty;

@@ -8,7 +8,8 @@ namespace PetShopApi.Controllers
 {
     [ApiController]
     [Route("api/[controller]")]
-    [AllowAnonymous]
+    // Todas las operaciones de carrito/pedidos requieren sesi√≥n (ValidarSesionAttribute global).
+    // Antes [AllowAnonymous] permit√≠a ver carritos/pedidos ajenos y cambiar estados sin login.
     public class PedidosController : ControllerBase
     {
         private readonly PedidosDAL _pedidoDAL;
@@ -23,6 +24,7 @@ namespace PetShopApi.Controllers
         [HttpGet("carrito/{usuarioId}")]
         public IActionResult ObtenerCarrito(int usuarioId)
         {
+            if (!this.PuedeAccederA(usuarioId)) return this.AccesoDenegado();
             try
             {
                 const decimal IMPUESTO_TASA = 0.19m;
@@ -60,6 +62,9 @@ namespace PetShopApi.Controllers
         [HttpPost("agregar")]
         public IActionResult AgregarAlCarrito([FromBody] AgregarCarritoRequest request)
         {
+            if (!this.PuedeAccederA(request.UsuarioID)) return this.AccesoDenegado();
+            if (request.Cantidad < 1)
+                return BadRequest(new { codigo = 0, mensaje = "La cantidad debe ser mayor a 0." });
             try
             {
                 var salida = _pedidoDAL.AgregarAlCarrito(request);
@@ -111,6 +116,7 @@ namespace PetShopApi.Controllers
             }
         }
         [HttpGet("todos")]
+        [TypeFilter(typeof(ValidarSesionAttribute), Arguments = new object[] { "Admin" })]
         public IActionResult ObtenerTodos()
         {
             try
@@ -134,6 +140,7 @@ namespace PetShopApi.Controllers
         [HttpGet("usuario/{usuarioId}")]
         public IActionResult ObtenerPorUsuario(int usuarioId)
         {
+            if (!this.PuedeAccederA(usuarioId)) return this.AccesoDenegado();
             try
             {
                 var (salida, pedidos) = _pedidoDAL.ObtenerPedidosPorUsuario(usuarioId);
@@ -153,7 +160,7 @@ namespace PetShopApi.Controllers
             }
         }
         [HttpPut("actualizar-estado")]
-        // Opcional: [TypeFilter(typeof(ValidarSesionAttribute), Arguments = new object[] { "Admin" })]
+        [TypeFilter(typeof(ValidarSesionAttribute), Arguments = new object[] { "Admin" })]
         public IActionResult ActualizarEstado([FromBody] ActualizarEstadoRequest request)
         {
             try
@@ -199,9 +206,10 @@ namespace PetShopApi.Controllers
         [HttpPost("procesar-checkout")]
         public async Task<IActionResult> ProcesarCheckout([FromBody] CheckoutRequest request)
         {
+            if (!this.PuedeAccederA(request.UsuarioID)) return this.AccesoDenegado();
             if (string.IsNullOrWhiteSpace(request.MetodoPago))
             {
-                return BadRequest(new SalidaMod { Codigo = 0, Mensaje = "El mÈtodo de pago es obligatorio." });
+                return BadRequest(new SalidaMod { Codigo = 0, Mensaje = "El m√©todo de pago es obligatorio." });
             }
 
             var salida = _pedidoDAL.ProcesarCheckout(request.UsuarioID, request.DireccionID, request.MetodoPago);
@@ -223,9 +231,9 @@ namespace PetShopApi.Controllers
                         // Silenciamos el error del correo para no detener la compra
                     }
 
-                    // Devolvemos el modelo est·ndar SalidaMod
+                    // Devolvemos el modelo est√°ndar SalidaMod
                     salida.Data = pedidoCompleto;
-                    salida.Mensaje = "Pedido generado con Èxito";
+                    salida.Mensaje = "Pedido generado con √©xito";
                     return Ok(salida);
                 }
             }

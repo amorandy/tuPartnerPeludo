@@ -15,8 +15,8 @@ if (!app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 
-app.UseDefaultFiles(); // Esto busca autom·ticamente archivos como index.html
-app.UseStaticFiles();  // Esto permite servir archivos est·ticos
+app.UseDefaultFiles(); // Esto busca autom√°ticamente archivos como index.html
+app.UseStaticFiles();  // Esto permite servir archivos est√°ticos
 
 app.UseRouting();
 

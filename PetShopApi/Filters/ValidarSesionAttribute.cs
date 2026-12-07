@@ -7,6 +7,14 @@ public class ValidarSesionAttribute : ActionFilterAttribute
 {
     public string? RolRequerido { get; set; } = null;
 
+    private static readonly HashSet<string> RutasPublicas = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "/api/usuarios/login",
+        "/api/usuarios/registrar",
+        "/api/usuarios/verificar-codigo",
+        "/api/usuarios/confirmar"
+    };
+
     private readonly UsuarioDAL _usuarioDAL;
 
     public ValidarSesionAttribute(UsuarioDAL usuarioDAL, string? rolRequerido = null)
@@ -22,12 +30,11 @@ public class ValidarSesionAttribute : ActionFilterAttribute
             return;
         }
 
-        var path = context.HttpContext.Request.Path.Value?.ToLower() ?? string.Empty;
+        var path = (context.HttpContext.Request.Path.Value ?? string.Empty).TrimEnd('/');
 
-        bool esRutaPublica = path.Contains("/login") ||
-                             path.Contains("/registrar") ||
-                             path.Contains("/verificar-codigo") ||
-                             path.Contains("/api/usuarios/confirmar");
+        // Comparación exacta: con Contains() rutas como "/verificar-codigo-whatsapp"
+        // quedaban públicas por accidente.
+        bool esRutaPublica = RutasPublicas.Contains(path);
 
         bool tieneAllowAnonymous = context.ActionDescriptor.EndpointMetadata.Any(m => m is AllowAnonymousAttribute);
 
@@ -59,7 +66,12 @@ public class ValidarSesionAttribute : ActionFilterAttribute
         {
             if (usuario.Rol == null || !usuario.Rol.Trim().Equals(RolRequerido.Trim(), StringComparison.OrdinalIgnoreCase))
             {
-                context.Result = new ForbidResult();
+                // ForbidResult requiere un esquema de autenticación registrado (no lo hay) y
+                // terminaba en error 500; se responde 403 directamente.
+                context.Result = new ObjectResult(new { codigo = 0, mensaje = "No tienes permisos para esta acción." })
+                {
+                    StatusCode = StatusCodes.Status403Forbidden
+                };
                 return;
             }
         }

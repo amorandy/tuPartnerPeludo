@@ -487,7 +487,10 @@ BEGIN
     Apellido,
     Email,
     Telefono,
-    fechaBloqueo
+    fechaBloqueo,
+    FotoURL,
+    ProveedorLogin,
+    EstaValidado
   FROM Usuarios
   WHERE UsuarioID = p_UsuarioID;
 END

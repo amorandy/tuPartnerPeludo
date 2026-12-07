@@ -8,7 +8,8 @@ using Microsoft.AspNetCore.Http.HttpResults;
 
 [ApiController]
 [Route("api/[controller]")]
-[AllowAnonymous]
+// El catálogo es público, pero crear/editar/eliminar productos requiere sesión de administrador.
+// (Antes [AllowAnonymous] a nivel de clase dejaba estas operaciones abiertas a cualquiera.)
 public class ProductosController : ControllerBase
 {
     private readonly ProductosDal _productosDAL;
@@ -31,28 +32,36 @@ public class ProductosController : ControllerBase
         _cloudinary = new Cloudinary(account);
     }
     [HttpGet]
+    [AllowAnonymous]
     public IActionResult Get()
     {
         var (salida, productos) = _productosDAL.ObtenerProductos();
         return Ok(new { salida, productos });
     }
     [HttpPut("actualizar/{id}")]
+    [TypeFilter(typeof(ValidarSesionAttribute), Arguments = new object[] { "Admin" })]
     public async Task<IActionResult> Actualizar(int id, [FromForm] ProductosMod producto)
     {
         try
         {
+            string? errorValidacion = ValidarProducto(producto);
+            if (errorValidacion != null) return Ok(new { codigo = 0, mensaje = errorValidacion });
+
             string urlImagenFinal = producto.UrlImagen ?? string.Empty;
 
-            if (Request.Form.Files.Count > 0 && Request.Form.Files[0].Length > 0)
+            var archivo = Request.Form.Files.FirstOrDefault();
+            if (archivo != null && archivo.Length > 0)
             {
-                var archivo = Request.Form.Files[0];
+                using var stream = archivo.OpenReadStream();
                 var uploadParams = new ImageUploadParams()
                 {
-                    File = new FileDescription(archivo.FileName, archivo.OpenReadStream()),
+                    File = new FileDescription(archivo.FileName, stream),
                     Folder = "productos"
                 };
 
                 var uploadResult = await _cloudinary.UploadAsync(uploadParams);
+                if (uploadResult.Error != null)
+                    return Ok(new { codigo = -1, mensaje = "Error al subir la imagen: " + uploadResult.Error.Message });
                 urlImagenFinal = uploadResult.SecureUrl.ToString();
             }
             else
@@ -80,21 +89,28 @@ public class ProductosController : ControllerBase
         }
     }
     [HttpPost]
+    [TypeFilter(typeof(ValidarSesionAttribute), Arguments = new object[] { "Admin" })]
     public async Task<IActionResult> GuardarProducto([FromForm] ProductosMod producto)
     {
         try
         {
-            var archivo = Request.Form.Files[0];
-            if (archivo == null || archivo.Length == 0)
-                return Ok(new { codigo = 0, mensaje = "Se requiere la Imagen", archivo });
+            string? errorValidacion = ValidarProducto(producto);
+            if (errorValidacion != null) return Ok(new { codigo = 0, mensaje = errorValidacion });
 
+            var archivo = Request.Form.Files.FirstOrDefault();
+            if (archivo == null || archivo.Length == 0)
+                return Ok(new { codigo = 0, mensaje = "Se requiere la imagen del producto." });
+
+            using var stream = archivo.OpenReadStream();
             var uploadParams = new ImageUploadParams()
             {
-                File = new FileDescription(archivo.FileName, archivo.OpenReadStream()),
+                File = new FileDescription(archivo.FileName, stream),
                 Folder = "productos"
             };
 
             var uploadResult = await _cloudinary.UploadAsync(uploadParams);
+            if (uploadResult.Error != null)
+                return Ok(new { codigo = -1, mensaje = "Error al subir la imagen: " + uploadResult.Error.Message });
 
             string urlGuardada = uploadResult.SecureUrl.ToString();
 
@@ -116,7 +132,16 @@ public class ProductosController : ControllerBase
             return Ok(new { codigo = -1, mensaje = ex.Message });
         }
     }
+    private static string? ValidarProducto(ProductosMod producto)
+    {
+        if (string.IsNullOrWhiteSpace(producto.Nombre)) return "El nombre del producto es obligatorio.";
+        if (producto.Precio <= 0) return "El precio debe ser mayor a 0.";
+        if (producto.Stock < 0) return "El stock no puede ser negativo.";
+        return null;
+    }
+
     [HttpPost("eliminar")]
+    [TypeFilter(typeof(ValidarSesionAttribute), Arguments = new object[] { "Admin" })]
     public async Task<IActionResult> EliminarProducto([FromForm] int id)
     {
         try

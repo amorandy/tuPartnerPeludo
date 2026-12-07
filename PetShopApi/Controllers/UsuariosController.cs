@@ -23,6 +23,18 @@ public class UsuariosController : ControllerBase
         _whatsappService = whatsappService;
         _configuration = configuration;
     }
+    public class SolicitudCodigoRequest
+    {
+        public int UsuarioID { get; set; }
+        public string Telefono { get; set; } = string.Empty;
+    }
+
+    public class VerificarCodigoRequest
+    {
+        public int UsuarioID { get; set; }
+        public string Telefono { get; set; } = string.Empty;
+        public string Codigo { get; set; } = string.Empty;
+    }
 
     [HttpPost("registrar")]
     public async Task<IActionResult> Registrar([FromBody] Usuario user)
@@ -408,6 +420,7 @@ public class UsuariosController : ControllerBase
     [HttpGet("direcciones/{usuarioId}")]
     public IActionResult ObtenerDirecciones(int usuarioId)
     {
+        if (!this.PuedeAccederA(usuarioId)) return this.AccesoDenegado();
         try
         {
             var (salida, direcciones) = _usuarioDAL.ObtenerDireccionesPorUsuario(usuarioId);
@@ -427,9 +440,12 @@ public class UsuariosController : ControllerBase
     [HttpPost("direcciones")]
     public IActionResult CrearDireccion([FromBody] DireccionMod request)
     {
+        if (!this.PuedeAccederA(request.UsuarioID)) return this.AccesoDenegado();
+        if (string.IsNullOrWhiteSpace(request.DireccionCompleta))
+            return BadRequest(new { codigo = 0, mensaje = "La dirección es obligatoria." });
         try
         {
-            request.DireccionID = 0; // Forzamos 0 para garantizar que sea un INSERT
+            request.DireccionID = 0;
             var salida = _usuarioDAL.GuardarDireccion(request);
 
             if (salida.Codigo == 1) return Ok(salida);
@@ -444,9 +460,13 @@ public class UsuariosController : ControllerBase
     [HttpPut("direcciones/{id}")]
     public IActionResult ActualizarDireccion(int id, [FromBody] DireccionMod request)
     {
+        if (!this.PuedeAccederA(request.UsuarioID) || !_usuarioDAL.DireccionPerteneceAUsuario(id, request.UsuarioID))
+            return this.AccesoDenegado();
+        if (string.IsNullOrWhiteSpace(request.DireccionCompleta))
+            return BadRequest(new { codigo = 0, mensaje = "La dirección es obligatoria." });
         try
         {
-            request.DireccionID = id; // Aseguramos que el ID de la URL mande
+            request.DireccionID = id;
             var salida = _usuarioDAL.GuardarDireccion(request);
 
             if (salida.Codigo == 1) return Ok(salida);
@@ -461,6 +481,10 @@ public class UsuariosController : ControllerBase
     [HttpDelete("direcciones/{id}")]
     public IActionResult EliminarDireccion(int id)
     {
+        var usuarioActual = this.UsuarioActual();
+        if (usuarioActual?.UsuarioID == null) return Unauthorized();
+        if (!this.EsAdmin() && !_usuarioDAL.DireccionPerteneceAUsuario(id, usuarioActual.UsuarioID.Value))
+            return this.AccesoDenegado();
         try
         {
             var salida = _usuarioDAL.EliminarDireccion(id);
@@ -473,4 +497,161 @@ public class UsuariosController : ControllerBase
             return StatusCode(500, new { codigo = -1, mensaje = ex.Message });
         }
     }
+    [HttpGet("{usuarioId:int}")]
+    public IActionResult ObtenerPerfil(int usuarioId)
+    {
+        if (!this.PuedeAccederA(usuarioId)) return this.AccesoDenegado();
+
+        var (salida, usuario) = _usuarioDAL.ObtenerUsuarioPorId(usuarioId);
+        if (salida.Codigo == 1)
+        {
+            // Solo se exponen los campos que necesita la vista de perfil.
+            var data = new
+            {
+                usuario.UsuarioID,
+                usuario.Nombre,
+                usuario.Apellido,
+                usuario.Email,
+                usuario.Telefono,
+                usuario.FotoURL,
+                usuario.ProveedorLogin,
+                usuario.EstaValidado
+            };
+            return Ok(new { salida, data });
+        }
+
+        return salida.Codigo == 0 ? NotFound(new { salida }) : StatusCode(500, new { salida });
+    }
+
+    [HttpPut("actualizar-perfil")]
+    public IActionResult ActualizarPerfil([FromBody] ActualizarPerfilRequest request)
+    {
+        int usuarioId = request.Id ?? request.UsuarioID ?? 0;
+        if (!this.PuedeAccederA(usuarioId)) return this.AccesoDenegado();
+
+        string nombre = (request.Nombre ?? string.Empty).Trim();
+        string apellido = (request.Apellido ?? string.Empty).Trim();
+
+        if (nombre.Length < 2 || nombre.Length > 50)
+            return BadRequest(new { codigo = 0, mensaje = "El nombre debe tener entre 2 y 50 caracteres." });
+        if (apellido.Length > 50)
+            return BadRequest(new { codigo = 0, mensaje = "El apellido no puede superar los 50 caracteres." });
+
+        var salida = _usuarioDAL.ActualizarPerfil(usuarioId, nombre, apellido);
+        if (salida.Codigo == 1) return Ok(new { salida });
+        return salida.Codigo == 0 ? NotFound(new { salida }) : StatusCode(500, new { salida });
+    }
+
+    private static readonly HashSet<string> TiposImagenPermitidos = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "image/jpeg", "image/png", "image/webp"
+    };
+    private const long TamanoMaximoFoto = 2 * 1024 * 1024; // 2 MB
+
+    [HttpPost("subir-foto/{usuarioId}")]
+    [RequestSizeLimit(TamanoMaximoFoto + 64 * 1024)]
+    public async Task<IActionResult> SubirFotoPerfil(int usuarioId, IFormFile archivo, [FromServices] IConfiguration config)
+    {
+        if (!this.PuedeAccederA(usuarioId)) return this.AccesoDenegado();
+
+        if (archivo == null || archivo.Length == 0)
+            return BadRequest(new { codigo = 0, mensaje = "No se recibió ninguna imagen." });
+        if (archivo.Length > TamanoMaximoFoto)
+            return BadRequest(new { codigo = 0, mensaje = "La imagen supera el máximo permitido de 2MB." });
+        if (!TiposImagenPermitidos.Contains(archivo.ContentType))
+            return BadRequest(new { codigo = 0, mensaje = "Formato no permitido. Usa JPG, PNG o WEBP." });
+
+        try
+        {
+            var account = new CloudinaryDotNet.Account(
+                config["Cloudinary:CLOUD_NAME"],
+                config["Cloudinary:API_KEY"],
+                config["Cloudinary:API_SECRET"]
+            );
+            var cloudinary = new CloudinaryDotNet.Cloudinary(account);
+
+            using var stream = archivo.OpenReadStream();
+            var uploadParams = new CloudinaryDotNet.Actions.ImageUploadParams
+            {
+                File = new CloudinaryDotNet.FileDescription(archivo.FileName, stream),
+                Folder = "perfiles",
+                Transformation = new CloudinaryDotNet.Transformation().Width(400).Height(400).Crop("fill").Gravity("face")
+            };
+
+            var uploadResult = await cloudinary.UploadAsync(uploadParams);
+            if (uploadResult.Error != null)
+                return StatusCode(500, new { codigo = -1, mensaje = uploadResult.Error.Message });
+
+            string urlFoto = uploadResult.SecureUrl.ToString();
+            var salida = _usuarioDAL.ActualizarFotoPerfil(usuarioId, urlFoto);
+            if (salida.Codigo != 1)
+                return StatusCode(500, new { salida, codigo = salida.Codigo, mensaje = salida.Mensaje });
+
+            return Ok(new { salida, fotoUrl = urlFoto });
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, new { codigo = -1, mensaje = ex.Message });
+        }
+    }
+
+    [HttpPost("enviar-codigo-whatsapp")]
+    public async Task<IActionResult> EnviarCodigoWhatsApp(
+        [FromBody] SolicitudCodigoRequest req,
+        [FromServices] VerificacionTelefonoService verificacion)
+    {
+        if (!this.PuedeAccederA(req.UsuarioID)) return this.AccesoDenegado();
+
+        string telefono = new string((req.Telefono ?? string.Empty).Where(char.IsDigit).ToArray());
+        if (telefono.StartsWith("56") && telefono.Length == 11) telefono = telefono[2..];
+        if (telefono.Length != 9 || !telefono.StartsWith("9"))
+            return BadRequest(new { codigo = 0, mensaje = "Ingresa un celular chileno válido de 9 dígitos (ej: 9 1234 5678)." });
+
+        int espera = verificacion.SegundosParaReenviar(req.UsuarioID);
+        if (espera > 0)
+            return StatusCode(StatusCodes.Status429TooManyRequests,
+                new { codigo = 0, mensaje = $"Espera {espera} segundos antes de solicitar un nuevo código." });
+
+        string codigo = verificacion.GenerarCodigo(req.UsuarioID, telefono);
+
+        var resultadoWsp = await _whatsappService.EnviarCodigoValidacion(telefono, codigo);
+        if (resultadoWsp.Codigo != 1)
+        {
+            verificacion.Descartar(req.UsuarioID);
+            return StatusCode(StatusCodes.Status502BadGateway, new { codigo = 0, mensaje = resultadoWsp.Mensaje });
+        }
+
+        return Ok(new { codigo = 1, mensaje = "Código enviado por WhatsApp." });
+    }
+
+    [HttpPost("verificar-codigo-whatsapp")]
+    public IActionResult VerificarCodigoWhatsApp(
+        [FromBody] VerificarCodigoRequest req,
+        [FromServices] VerificacionTelefonoService verificacion)
+    {
+        if (!this.PuedeAccederA(req.UsuarioID)) return this.AccesoDenegado();
+
+        var (resultado, telefono) = verificacion.Validar(req.UsuarioID, req.Codigo);
+        switch (resultado)
+        {
+            case ResultadoVerificacion.Valido:
+                var salida = _usuarioDAL.ActualizarTelefonoVerificado(req.UsuarioID, telefono!);
+                if (salida.Codigo == 1) return Ok(new { codigo = 1, mensaje = salida.Mensaje, telefono });
+                return StatusCode(500, salida);
+            case ResultadoVerificacion.Expirado:
+                return BadRequest(new { codigo = 0, mensaje = "El código expiró. Solicita uno nuevo." });
+            case ResultadoVerificacion.DemasiadosIntentos:
+                return BadRequest(new { codigo = 0, mensaje = "Demasiados intentos fallidos. Solicita un nuevo código." });
+            default:
+                return BadRequest(new { codigo = 0, mensaje = "El código ingresado es incorrecto." });
+        }
+    }
+}
+
+public class ActualizarPerfilRequest
+{
+    public int? Id { get; set; }
+    public int? UsuarioID { get; set; }
+    public string? Nombre { get; set; }
+    public string? Apellido { get; set; }
 }
