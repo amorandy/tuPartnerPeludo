@@ -2,21 +2,6 @@
 let pedidoActualID = 0;
 let todosLosPedidos = [];
 
-// Validación de seguridad mediante API (igual a productos)
-async function protegerRutaAdminPedidos() {
-    const token = localStorage.getItem('token');
-    try {
-        const response = await fetch(`${CONFIG.API_BASE_URL}/Usuarios/verificar-admin`, {
-            headers: { 'Authorization': 'Bearer ' + token }
-        });
-        if (response.status === 403 || response.status === 401) {
-            window.location.replace('index.html');
-        }
-    } catch (error) {
-        window.location.replace('index.html');
-    }
-}
-protegerRutaAdminPedidos();
 
 async function cargarTodosLosPedidos() {
     // Inicializar el modal cuando los componentes ya estén cargados

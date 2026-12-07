@@ -1,20 +1,38 @@
 <nav class="navbar navbar-expand-lg navbar-light bg-white p-3 border-bottom">
     <div class="container-fluid">
-        <a class="navbar-brand d-flex align-items-center fw-bold" href="index.html">
+        <a class="navbar-brand d-flex align-items-center fw-bold" href="admin-productos.html">
             <img src="images/logo.png" alt="Logo" width="45" height="45" class="me-2 rounded-circle border border-dark">
             Tu Partner Peludo
         </a>
 
-        <!-- Contenedor del perfil: será llenado por JS -->
-        <div class="d-flex align-items-center">
-            <div class="text-end me-3 d-none d-md-block">
-                <div id="user-name" class="fw-bold small text-uppercase" style="line-height: 1;"></div>
-                <small id="user-email" class="text-muted" style="font-size: 0.75rem;"></small>
-            </div>
-            <img id="user-img" src="images/default-user.png" class="rounded-circle border" width="40" height="40" style="object-fit:cover;">
-            <button onclick="logout()" class="btn btn-sm ms-3 btn-outline-danger">
-                <i class="fas fa-sign-out-alt"></i>
-            </button>
+        <!-- Menú de usuario del panel admin (los datos los llena pintarUsuarioEnNavbar en master.js) -->
+        <div class="dropdown ms-auto">
+            <a href="#" class="d-flex align-items-center text-dark text-decoration-none dropdown-toggle border-0" id="dropdownUserAdmin" data-bs-toggle="dropdown" aria-expanded="false">
+                <div class="text-end me-2 d-none d-md-block">
+                    <div id="user-name" class="fw-bold small text-uppercase" style="line-height: 1.1;"></div>
+                    <small id="user-email" class="text-muted" style="font-size: 0.75rem;"></small>
+                </div>
+                <img id="user-img" src="images/default-user.png" alt="Perfil" class="rounded-circle border border-2 border-dark" width="45" height="45" style="object-fit:cover;" referrerpolicy="no-referrer">
+            </a>
+
+            <ul class="dropdown-menu dropdown-menu-end shadow-lg border-0 mt-2" aria-labelledby="dropdownUserAdmin">
+                <li>
+                    <a class="dropdown-item py-2" href="main.html">
+                        <i class="fas fa-store me-2 text-success"></i> Tienda
+                    </a>
+                </li>
+                <li>
+                    <a class="dropdown-item py-2" href="perfil.html">
+                        <i class="fa fa-user me-2 text-muted"></i> Mi Perfil
+                    </a>
+                </li>
+                <li><hr class="dropdown-divider"></li>
+                <li>
+                    <a class="dropdown-item py-2 text-danger" href="javascript:void(0)" onclick="logout()">
+                        <i class="fa fa-sign-out-alt me-2"></i> Cerrar Sesión
+                    </a>
+                </li>
+            </ul>
         </div>
     </div>
 </nav>

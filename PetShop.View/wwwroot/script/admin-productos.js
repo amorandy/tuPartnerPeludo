@@ -81,22 +81,6 @@ document.getElementById('form-producto').addEventListener('submit', async (e) =>
     }
 });
 
-window.onload = function () {
-    initAuth((data) => {
-        const nombre = data.nombre || data.name || '';
-        const foto = data.fotoURL || data.foto || data.picture;
-
-        const nombreElement = document.getElementById('user-name');
-        if (nombreElement) {
-            nombreElement.innerText = nombre.toUpperCase();
-        }
-        const imgElement = document.getElementById('user-img');
-        if (imgElement) {
-            imgElement.src = foto || "images/default-user.png";
-        }
-    });
-};
-
 async function renderizarTablaProductos() {
     const contenedor = document.getElementById('lista-productos');
     try {
@@ -283,4 +267,4 @@ async function protegerRutaAdminServidor() {
     }
 }
 
-protegerRutaAdminServidor();
+// La verificación de acceso la hace script/guard-admin.js antes de mostrar la página.

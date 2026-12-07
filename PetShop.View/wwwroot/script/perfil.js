@@ -1,6 +1,7 @@
 ﻿const FOTO_POR_DEFECTO = 'images/default-user.png';
 
 document.addEventListener('DOMContentLoaded', () => {
+    pintarUsuarioEnNavbar();
     cargarDatosPerfil();
     cargarDirecciones();
 
@@ -75,7 +76,7 @@ async function cargarDatosPerfil() {
     const navEmail = document.getElementById('user-email');
     if (navName && session.nombre) navName.innerText = session.nombre;
     if (navEmail && session.email) navEmail.innerText = session.email;
-    aplicarFotoPerfil(session.fotoURL || session.fotoUrl);
+    aplicarFotoPerfil(fotoDeSesion(session));
 
     try {
         const response = await fetch(`${CONFIG.API_BASE_URL}/Usuarios/${usuarioId}`, {
@@ -110,7 +111,8 @@ async function cargarDatosPerfil() {
             if (navName) navName.innerText = nombre || 'USUARIO';
             if (navEmail) navEmail.innerText = email;
 
-            aplicarFotoPerfil(fotoUrl);
+            if (fotoUrl && fotoUrl !== session.fotoURL) actualizarFotoEnSesion(fotoUrl);
+            aplicarFotoPerfil(fotoUrl || fotoDeSesion(session));
         }
     } catch (error) {
         EnviarMensaje(-1, "Error al cargar los datos del perfil: " + error);
@@ -123,14 +125,8 @@ function aplicarFotoPerfil(url) {
     const preview = document.getElementById('preview-foto-perfil');
     const iconoNav = document.getElementById('icono-usuario');
 
-    if (preview) {
-        preview.src = srcFinal;
-        preview.onerror = () => { preview.src = FOTO_POR_DEFECTO; };
-    }
-    if (iconoNav) {
-        iconoNav.src = srcFinal;
-        iconoNav.onerror = () => { iconoNav.src = FOTO_POR_DEFECTO; };
-    }
+    asignarFotoUsuario(preview, srcFinal);
+    asignarFotoUsuario(iconoNav, srcFinal);
 }
 
 async function guardarCambiosPerfil(e) {
@@ -492,51 +488,55 @@ async function eliminarDireccion(direccionId, boton) {
 }
 
 // ==========================================
-// 3. FOTO DE PERFIL (PREVISUALIZACIÓN)
+// 3. FOTO DE PERFIL (RECORTE + SUBIDA)
 // ==========================================
+// Al elegir una imagen se abre el editor (script/recorte-foto.js): el usuario
+// la encuadra, ve la vista previa y recién al pulsar "Guardar foto" se sube.
+// Se sube el recorte (JPEG 512x512), por eso el original puede pesar más de 2 MB.
 async function previsualizarFoto(event) {
-    const archivo = event.target.files[0];
+    const input = event.target;
+    const archivo = input.files[0];
+    input.value = ''; // permite volver a elegir el mismo archivo
     if (!archivo) return;
 
-    const tiposPermitidos = ['image/jpeg', 'image/png', 'image/webp'];
-    if (!tiposPermitidos.includes(archivo.type)) {
-        EnviarMensaje(0, "Formato no permitido. Usa JPG, PNG o WEBP.");
-        event.target.value = '';
+    let recorte;
+    try {
+        recorte = await abrirRecorteFoto(archivo);
+    } catch (error) {
+        EnviarMensaje(0, error.message);
         return;
     }
+    if (!recorte) return; // canceló
 
-    if (archivo.size > 2 * 1024 * 1024) {
-        EnviarMensaje(0, "La imagen supera el máximo permitido de 2MB.");
-        event.target.value = '';
-        return;
-    }
+    await subirFotoPerfil(recorte);
+}
+
+async function subirFotoPerfil(blob) {
+    const { session, usuarioId, token } = obtenerDatosSesion();
+    if (usuarioId === 0 || !token) return;
 
     // Foto previa, para restaurarla si la subida falla.
-    const fotoAnterior = obtenerDatosSesion().session.fotoURL || '';
+    const fotoAnterior = fotoDeSesion(session);
+    const urlLocal = URL.createObjectURL(blob);
+    aplicarFotoPerfil(urlLocal);
 
-    const reader = new FileReader();
-    reader.onload = (e) => aplicarFotoPerfil(e.target.result);
-    reader.readAsDataURL(archivo);
+    const preview = document.getElementById('preview-foto-perfil');
+    if (preview) preview.style.opacity = '0.6';
 
-    const { session, usuarioId, token } = obtenerDatosSesion();
     const formData = new FormData();
-    formData.append('archivo', archivo);
+    formData.append('archivo', new File([blob], 'perfil.jpg', { type: 'image/jpeg' }));
 
     try {
-        EnviarMensaje(1, "Subiendo foto de perfil...");
         const response = await fetch(`${CONFIG.API_BASE_URL}/Usuarios/subir-foto/${usuarioId}`, {
             method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${token}`
-            },
+            headers: { 'Authorization': `Bearer ${token}` },
             body: formData
         });
 
         const data = await response.json().catch(() => ({}));
         if (response.ok && data.fotoUrl) {
             aplicarFotoPerfil(data.fotoUrl);
-            session.fotoURL = data.fotoUrl;
-            localStorage.setItem('user_session', JSON.stringify(session));
+            actualizarFotoEnSesion(data.fotoUrl);
             EnviarMensaje(1, "Foto de perfil actualizada.");
         } else {
             aplicarFotoPerfil(fotoAnterior);
@@ -546,6 +546,7 @@ async function previsualizarFoto(event) {
         aplicarFotoPerfil(fotoAnterior);
         EnviarMensaje(-1, "Error al subir la foto: " + error);
     } finally {
-        event.target.value = '';
+        if (preview) preview.style.opacity = '';
+        URL.revokeObjectURL(urlLocal);
     }
 }

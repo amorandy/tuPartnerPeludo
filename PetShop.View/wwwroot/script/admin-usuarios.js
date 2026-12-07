@@ -125,6 +125,7 @@ async function initApp() {
         fetch('components/navbar.html').then(r => r.text()).then(html => document.getElementById('layout-navbar').innerHTML = html),
         fetch('components/sidebar.html').then(r => r.text()).then(html => document.getElementById('layout-sidebar').innerHTML = html)
     ]);
+    pintarUsuarioEnNavbar();
     if (typeof renderizarTablaUsuarios === 'function') {
         renderizarTablaUsuarios();
     }

@@ -49,6 +49,73 @@ function headersAuth(extra = {}) {
     return token ? { 'Authorization': `Bearer ${token}`, ...extra } : { ...extra };
 }
 
+const FOTO_USUARIO_POR_DEFECTO = 'images/default-user.png';
+
+/** Sesión guardada al iniciar sesión (o null). */
+function obtenerSesionUsuario() {
+    try { return JSON.parse(localStorage.getItem('user_session') || 'null'); }
+    catch (e) { return null; }
+}
+
+/** Foto del usuario: la guardada en la cuenta, la de Google o la genérica. */
+function fotoDeSesion(sesion) {
+    const s = sesion || {};
+    const foto = s.fotoURL || s.fotoUrl || s.foto || s.picture || '';
+    return String(foto).trim() !== '' ? foto : FOTO_USUARIO_POR_DEFECTO;
+}
+
+/** Pone una foto en un <img>, con la genérica si la URL falla. */
+function asignarFotoUsuario(img, url) {
+    if (!img) return;
+    // Las fotos de Google (googleusercontent) pueden fallar si se envía el Referer.
+    img.referrerPolicy = 'no-referrer';
+    img.onerror = () => { img.onerror = null; img.src = FOTO_USUARIO_POR_DEFECTO; };
+    img.src = url || FOTO_USUARIO_POR_DEFECTO;
+}
+
+/**
+ * Completa la cabecera con los datos de la sesión: nombre, correo, foto
+ * (#user-img en el panel admin, #icono-usuario en la tienda) y muestra el
+ * acceso al Panel Admin si corresponde.
+ */
+function pintarUsuarioEnNavbar() {
+    const sesion = obtenerSesionUsuario();
+    if (!sesion) return;
+
+    const nombre = sesion.nombre || sesion.user || sesion.name || 'Usuario';
+    const nombreEl = document.getElementById('user-name');
+    if (nombreEl) nombreEl.innerText = String(nombre).toUpperCase();
+
+    const emailEl = document.getElementById('user-email');
+    if (emailEl) emailEl.innerText = sesion.email || '';
+
+    const foto = fotoDeSesion(sesion);
+    asignarFotoUsuario(document.getElementById('user-img'), foto);
+    asignarFotoUsuario(document.getElementById('icono-usuario'), foto);
+
+    const btnAdmin = document.getElementById('btn-admin-dropdown');
+    if (btnAdmin) btnAdmin.classList.toggle('d-none', sesion.rol !== 'admin');
+
+    // Marca en la barra lateral del panel la página actual.
+    const pagina = window.location.pathname.split('/').pop();
+    document.querySelectorAll('.sidebar-admin .nav-link').forEach(a => {
+        const activo = a.getAttribute('href') === pagina;
+        a.classList.toggle('fw-bold', activo);
+        a.classList.toggle('bg-light', activo);
+        a.classList.toggle('rounded', activo);
+    });
+}
+
+/** Guarda en la sesión una foto nueva y refresca la cabecera. */
+function actualizarFotoEnSesion(url) {
+    const sesion = obtenerSesionUsuario();
+    if (!sesion) return;
+    sesion.fotoURL = url;
+    delete sesion.foto;
+    localStorage.setItem('user_session', JSON.stringify(sesion));
+    pintarUsuarioEnNavbar();
+}
+
 function selectorSwal(target) {
     return target === 'body' ? 'body' : '#' + target;
 }

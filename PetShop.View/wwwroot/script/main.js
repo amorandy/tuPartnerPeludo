@@ -1,29 +1,6 @@
 window.onload = function () {
-    const sessionStr = localStorage.getItem('user_session');
-    if (sessionStr) {
-        const session = JSON.parse(sessionStr);
-
-        const nombre = session.nombre || session.user || session.name || "Usuario";
-        const email = session.email || "";
-        const foto = session.foto || session.picture || "images/default-user.png";
-
-        const userNameNav = document.getElementById('user-name');
-        if (userNameNav) userNameNav.innerText = nombre.toUpperCase();
-
-        const emailElement = document.getElementById('user-email');
-        if (emailElement) emailElement.innerText = email;
-
-        const imgNav = document.getElementById('user-img'); 
-        if (imgNav) {
-            imgNav.src = foto;
-            imgNav.style.objectFit = "cover";
-        }
-
-        if (session.rol === 'admin') {
-            const btnAdmin = document.getElementById('btn-admin-dropdown');
-            if (btnAdmin) btnAdmin.classList.remove('d-none');
-        }
-    }
+    // Nombre, correo, foto (la de la cuenta o la de Google) y acceso admin.
+    pintarUsuarioEnNavbar();
 };
 
 async function cargarProductos() {
